@@ -78,7 +78,7 @@ NPU   -> Intel(R) AI Boost
 
 ## 3. Inférence NPU réelle, shape statique `seq_len=128`
 
-Script jetable committé : `scripts/npu/spike_probe_static_seqlen128.py`. Construit un petit graphe
+Script jetable (retiré en 0.1.1, il reste lisible dans le tag `v0.1.0`) : `spike_probe_static_seqlen128.py`. Il construisait un petit graphe
 en mémoire (paramètre `f32[1,128]` → `MatMul` poids constants `[128,32]` → `Add` biais → `Softmax`),
 compilé **directement** avec `core.compile_model(model, "NPU")` (device explicite, pas `"AUTO"` —
 OpenVINO ne peut pas rediriger silencieusement vers CPU sur un nom de device explicite : soit `NPU`
@@ -210,5 +210,5 @@ sur une autre machine, ou repli de dev sans matériel NPU).
   (durcissement) et documenter le port-forward comme non nécessaire (le bind `0.0.0.0` + gateway IP
   suffit, testé §4).
 - **Shape statique** : `seq_len=128`, pad/troncature côté client — reconduit tel quel du script de
-  sonde (`scripts/npu/spike_probe_static_seqlen128.py`), qui sert de patron minimal (graphe jouet,
-  pas le modèle NER réel).
+  sonde `spike_probe_static_seqlen128.py` (retiré en 0.1.1, lisible dans le tag `v0.1.0`), qui servait de
+  patron minimal (graphe jouet, pas le modèle NER réel).

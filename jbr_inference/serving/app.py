@@ -112,7 +112,7 @@ def create_app(
     if enable_admin is None:
         enable_admin = _resolve_enable_admin(os.environ.get("JBR_INFERENCE_ENABLE_ADMIN"))
 
-    fastapi_app = FastAPI(title="jbr-inference serving", version="0.1.0")
+    fastapi_app = FastAPI(title="jbr-inference serving", version="0.1.1")
     fastapi_app.state.router = router
 
     # --- CORS loopback ---
