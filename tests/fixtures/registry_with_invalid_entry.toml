@@ -1,0 +1,21 @@
+# Fixture de test : mélange une entrée VALIDE avec deux entrées invalides
+# (backend hors table, task hors table) pour exercer le comportement
+# "WARN + écartée, jamais castée en silence" de jbr_inference/models/registry.py.
+
+[[models]]
+model_id = "fake-chat-7b"
+backend = "fake"
+task = "chat"
+quant_policy = "none"
+
+[[models]]
+model_id = "bogus-model"
+backend = "quantum"
+task = "chat"
+quant_policy = "none"
+
+[[models]]
+model_id = "bad-task-model"
+backend = "fake"
+task = "translate"
+quant_policy = "none"

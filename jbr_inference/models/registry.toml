@@ -1,0 +1,83 @@
+# Registre modèle -> backend.
+#
+# Vocabulaire fermé (validé par `jbr_inference/models/registry.py`) :
+#   backend in {gpu, npu, fake} ; task in {chat, anonymize}.
+# Une entrée hors table (backend ou task inconnu) est WARN + ÉCARTÉE au
+# chargement — jamais castée en silence.
+#
+# Les modèles `backend = "gpu"` / `"npu"` ci-dessous sont des PLACEHOLDERS de
+# routage : ils rendent le contrat testable (registre + routeur) avant que les
+# adaptateurs réels soient lancés. Tant qu'aucun serveur gpu/npu n'est joignable,
+# un appel chat/anonymize sur ces modèles répond 503 "backend_unavailable" —
+# comportement attendu, pas une panne.
+#
+# Les poids de modèles (*.gguf, *.onnx, *.xml) ne sont JAMAIS committés (cf.
+# .gitignore) : acquis par runbook (cf. les README des backends). `quant_policy` documente
+# le régime prévu — détails complets dans jbr_inference/models/README.md.
+
+[[models]]
+model_id = "fake-chat-7b"
+backend = "fake"
+task = "chat"
+quant_policy = "none (backend en mémoire, aucun modèle réel)"
+
+[models.endpoint]
+note = "backend en mémoire, aucun endpoint réseau"
+
+[[models]]
+model_id = "fake-anonymizer"
+backend = "fake"
+task = "anonymize"
+quant_policy = "none (backend en mémoire, aucun modèle réel)"
+
+[models.endpoint]
+note = "backend en mémoire, aucun endpoint réseau"
+
+[[models]]
+# Remplace le placeholder initial "llama-3.1-8b-instruct-q4km" — Llama 3.1
+# est gated sur Hugging Face (nécessite un token authentifié), incompatible avec un
+# runbook de download public simple. Qwen2.5-7B-Instruct (Apache-2.0, ungated,
+# bartowski/Qwen2.5-7B-Instruct-GGUF) est un remplacement direct de même gabarit
+# (7-8B instruct, Q4_K_M ~4.4 Go), vérifié téléchargeable sans authentification.
+model_id = "qwen2.5-7b-instruct-q4km"
+backend = "gpu"
+task = "chat"
+quant_policy = "GGUF Q4_K_M (~4.4 Go de poids, tient dans les 12 Go VRAM RTX 3060 avec contexte)"
+
+[models.endpoint]
+# model_path : chemin local du fichier GGUF relatif à la racine du repo
+# (management/switch). Résolu par le GpuLifecycleManager pour lancer le bon serveur
+# lors d'un activate(model_id). Rétro-compatible : absent = entrée utilisable en
+# routage, mais non-switchable via activate (404 avec code "model_path_missing").
+model_path = "models/weights/Qwen2.5-7B-Instruct-Q4_K_M.gguf"
+base_url = "http://127.0.0.1:8081"
+note = "llama.cpp-server CUDA (llama-cpp-python[server]), WSL2 (/dev/dxg) — adaptateur réel jbr_inference/backends/gpu/. Config effective : variables JBR_GPU_* (jbr_inference/backends/gpu/config.py), pas ce champ (documentaire)."
+
+[[models]]
+# Preuve de switch : Qwen2.5-0.5B-Instruct Q4_K_M (~380 Mo), plus petit que le 7B,
+# téléchargé manuellement depuis bartowski/Qwen2.5-0.5B-Instruct-GGUF (Apache-2.0, ungated)
+# pour la preuve de switch réel entre 2 GGUF. Poids gitignorés (*.gguf dans .gitignore).
+model_id = "qwen2.5-0.5b-instruct-q4km"
+backend = "gpu"
+task = "chat"
+quant_policy = "GGUF Q4_K_M (~380 Mo de poids, modèle 0.5B Qwen2.5-Instruct, chargeable en quelques secondes)"
+
+[models.endpoint]
+model_path = "models/weights/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"
+base_url = "http://127.0.0.1:8081"
+note = "llama.cpp-server CUDA (llama-cpp-python[server]). Utilisé pour la preuve de switch (docs/bench/proofs/switch-*.md)."
+
+[[models]]
+# Encodeur NER français Jean-Baptiste/camembert-ner (MIT, CamemBERT-base
+# ~110M paramètres), converti OpenVINO IR + quantifié INT8 (compression des poids,
+# symétrique/per-channel — cf. jbr_inference/backends/npu/README.md pour l'écart documenté face à la
+# quantization statique poids+activations, qui a heurté un bug runtime OpenVINO
+# 2026.2.1), shape statique seq_len=128 figée à l'export (jbr_inference/backends/npu/convert_model.py).
+model_id = "ner-anonymizer-fr-int8"
+backend = "npu"
+task = "anonymize"
+quant_policy = "OpenVINO INT8 (poids, symétrique per-channel), shape statique seq_len=128 (pad/troncature)"
+
+[models.endpoint]
+base_url = "http://127.0.0.1:8090"
+note = "service OpenVINO Windows natif (device NPU — Intel AI Boost), consommé depuis WSL via l'IP de la passerelle par défaut (jamais localhost, cf. docs/npu/SPIKE.md §4 + jbr_inference/backends/npu/README.md). Config effective : variables JBR_NPU_* (jbr_inference/backends/npu/config.py), pas ce champ (documentaire)."

@@ -1,0 +1,6 @@
+# gitleaks configuration: the default ruleset, extended, with no allowlist.
+# Add an allowlist entry only for a proven false positive, with a comment that says why.
+title = "gitleaks config"
+
+[extend]
+useDefault = true

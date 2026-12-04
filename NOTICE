@@ -1,0 +1,12 @@
+jbr-inference — Copyright 2026 Joffray Braga
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party attributions
+
+This distribution bundles no third-party source code and no model weights.
+
+Runtime dependencies (FastAPI, Uvicorn, HTTPX, Pydantic) are installed separately from PyPI and remain under
+their own licences. The optional GPU and NPU extras install further third-party packages the same way. Model
+weights that the documentation refers to are downloaded by the user from their original distribution and remain
+under the licence of their authors.

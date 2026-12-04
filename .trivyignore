@@ -1,0 +1,41 @@
+# Allowlist trivy — une CVE non pertinente se déclare ICI, justifiée + datée, jamais en
+# assouplissant le seuil (--severity/--exit-code) de la configuration CI.
+
+# CVE-2026-4372, CVE-2026-5241 (transformers==4.57.6, RCE via trust_remote_code) — 2026-07-21.
+# `transformers` est une dépendance WSL-only de l'extra [npu] (jbr_inference/backends/npu/convert_model.py,
+# conversion/quantization du modèle) : jamais installée dans le venv de BASE (celui de la CI,
+# `uv sync` sans --extra) ni dans le runtime réel du service (jbr_inference/backends/npu/server.py sur la
+# machine cible, qui ne dépend que d'openvino + tokenizers, cf.
+# jbr_inference/backends/npu/README.md). Le
+# modèle converti (Jean-Baptiste/camembert-ner, HF public, checkpoint fixe) est chargé une
+# fois en local par un développeur, jamais `trust_remote_code=True`, jamais exposé à une
+# entrée réseau — la surface RCE de ces CVE ne s'applique pas à cet usage.
+# Correctif amont : fixé en transformers>=5.3.0/5.5.0 selon la CVE. Non adoptable ici :
+# `optimum-intel` (dernière version publiée, 2.0.0) déclare une contrainte dure
+# `transformers<5.1` — `uv sync --extra npu` refuse de résoudre `transformers>=5.5` avec
+# `optimum-intel>=1.24` (conflit non satisfiable, vérifié), malgré une conversion
+# fonctionnellement identique testée manuellement avec transformers==5.5.0 (export +
+# quantization + compile + inférence produisent les mêmes prédictions qu'avec 4.57.6). Écart
+# amont réel (optimum-intel pas encore aligné sur transformers 5.x récent), pas un choix de ce
+# repo — cf. pyproject.toml (extra [npu]) pour le détail. À retirer dès qu'une version
+# d'optimum-intel relève ce plafond et permet `transformers>=5.5,<6`.
+CVE-2026-4372
+CVE-2026-5241
+
+# CVE-2026-80047 (transformers==4.57.6, écriture de fichier non autorisée via
+# `GenerativePreTrainedModel.load_custom_generate()`) et CVE-2026-9856 (traversée de
+# chemin via `save_pretrained`/nom de template de chat) — 2026-10-27, trouvées par le
+# gate pip-audit/trivy nightly (aucun changement de code associé).
+# Même périmètre et même justification que CVE-2026-4372/5241 ci-dessus : `transformers`
+# est une dépendance WSL-only de l'extra [npu] (conversion/quantization locale), jamais
+# installée dans le venv de BASE de la CI ni dans le runtime réel du service — le modèle
+# converti (checkpoint HF public fixe) est chargé localement par un développeur, jamais
+# via une entrée réseau non fiable, donc l'écriture de fichier arbitraire et la traversée
+# de chemin de ces deux CVE n'ont pas de surface d'exploitation ici.
+# Correctif amont : CVE-2026-9856 fixée en transformers>=5.10.0 ; CVE-2026-80047 n'a
+# aucun correctif publié à ce jour. Non adoptable : même plafond `optimum-intel<2.0`
+# imposant `transformers<5.1` déjà documenté ci-dessus (conflit non satisfiable avec
+# `uv sync --extra npu`). Expire le 2027-01-27 — à réévaluer à cette date (nouvelle
+# version d'optimum-intel levant le plafond, ou correctif publié pour CVE-2026-80047).
+CVE-2026-80047 exp:2027-01-27
+CVE-2026-9856 exp:2027-01-27

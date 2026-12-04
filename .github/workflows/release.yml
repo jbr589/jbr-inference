@@ -1,0 +1,205 @@
+name: release
+
+# Triggered by a version tag. Three jobs:
+#   build         : read-only, no environment; builds sdist + wheel and uploads them as a one-day artifact.
+#   publish-test  : runs in the `release-test` environment (manual approval); publishes to TestPyPI.
+#                   Mandatory for a package's first release; skip it afterwards by setting the
+#                   repository variable SKIP_TESTPYPI to 'true'.
+#   publish       : runs in the `release` environment (manual approval); publishes to PyPI, then creates
+#                   the GitHub release.
+# Each publishing job refuses to publish unless the SHA-256 of the artifact equals vars.ARCHIVE_SHA256
+# of its own environment.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Check the tag and its changelog section
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::tag '$TAG' is not of the form v<major>.<minor>.<patch>[-prerelease]"
+            exit 1
+          fi
+          version="${TAG#v}"
+          awk -v v="$version" '
+            /^## \[/ { if (found) exit; if (index($0, "## [" v "]") == 1) found = 1; next }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::CHANGELOG.md has no non-empty section '## [$version]'"
+            exit 1
+          fi
+      - name: Build sdist and wheel
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python -m pip install 'build==1.6.1' 'twine==7.0.0'
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" python -m build --outdir dist
+          python -m twine check dist/*
+          python - "${TAG#v}" <<'PY'
+          import glob, sys
+          from packaging.utils import parse_sdist_filename, parse_wheel_filename
+          from packaging.version import Version
+          expected = Version(sys.argv[1])
+          found = []
+          for path in sorted(glob.glob("dist/*")):
+              name = path.split("/")[-1]
+              if name.endswith(".whl"):
+                  found.append((name, parse_wheel_filename(name)[1]))
+              elif name.endswith(".tar.gz"):
+                  found.append((name, parse_sdist_filename(name)[1]))
+          if not found:
+              sys.exit("no distribution was built")
+          for name, version in found:
+              if version != expected:
+                  sys.exit(f"{name}: version {version} differs from the tag ({expected})")
+          PY
+      - name: Write the canonical SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort \
+            | xargs -d '\n' sha256sum -- > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  publish-test:
+    needs: build
+    if: ${{ vars.SKIP_TESTPYPI != 'true' }}
+    runs-on: ubuntu-latest
+    environment: release-test
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Verify the artifact against vars.ARCHIVE_SHA256
+        env:
+          ARCHIVE_SHA256: ${{ vars.ARCHIVE_SHA256 }}
+        run: |
+          set -euo pipefail
+          cd dist
+          if [ -n "$(find . -mindepth 1 ! -type f -print -quit)" ] || [ -n "$(find . -mindepth 2 -print -quit)" ]; then
+            echo "::error::the artifact must contain regular files at its root only"
+            exit 1
+          fi
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort \
+            | xargs -d '\n' sha256sum -- > "$RUNNER_TEMP/SHA256SUMS.recomputed"
+          actual="$(sha256sum "$RUNNER_TEMP/SHA256SUMS.recomputed" | cut -d ' ' -f 1)"
+          if [ -z "$ARCHIVE_SHA256" ]; then
+            echo "::error::vars.ARCHIVE_SHA256 is not set on this environment; refusing to publish"
+            exit 1
+          fi
+          if [ "$actual" != "$ARCHIVE_SHA256" ]; then
+            echo "::error::artifact SHA-256 ($actual) differs from vars.ARCHIVE_SHA256 ($ARCHIVE_SHA256); refusing to publish"
+            exit 1
+          fi
+      - name: Keep only the distributions for upload
+        run: |
+          set -euo pipefail
+          mkdir upload
+          mv dist/*.whl dist/*.tar.gz upload/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: upload/
+
+  publish:
+    needs: [build, publish-test]
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Verify the artifact against vars.ARCHIVE_SHA256
+        env:
+          ARCHIVE_SHA256: ${{ vars.ARCHIVE_SHA256 }}
+        run: |
+          set -euo pipefail
+          cd dist
+          if [ -n "$(find . -mindepth 1 ! -type f -print -quit)" ] || [ -n "$(find . -mindepth 2 -print -quit)" ]; then
+            echo "::error::the artifact must contain regular files at its root only"
+            exit 1
+          fi
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort \
+            | xargs -d '\n' sha256sum -- > "$RUNNER_TEMP/SHA256SUMS.recomputed"
+          actual="$(sha256sum "$RUNNER_TEMP/SHA256SUMS.recomputed" | cut -d ' ' -f 1)"
+          if [ -z "$ARCHIVE_SHA256" ]; then
+            echo "::error::vars.ARCHIVE_SHA256 is not set on this environment; refusing to publish"
+            exit 1
+          fi
+          if [ "$actual" != "$ARCHIVE_SHA256" ]; then
+            echo "::error::artifact SHA-256 ($actual) differs from vars.ARCHIVE_SHA256 ($ARCHIVE_SHA256); refusing to publish"
+            exit 1
+          fi
+          cp "$RUNNER_TEMP/SHA256SUMS.recomputed" SHA256SUMS
+      - name: Extract the release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          awk -v v="$version" '
+            /^## \[/ { if (found) exit; if (index($0, "## [" v "]") == 1) found = 1; next }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"
+      - name: Keep only the distributions for upload
+        run: |
+          set -euo pipefail
+          mkdir upload
+          cp dist/*.whl dist/*.tar.gz upload/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: upload/
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

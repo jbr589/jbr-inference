@@ -1,0 +1,140 @@
+[project]
+name = "jbr-inference"
+version = "0.1.0"
+description = "Local inference service: one OpenAI-compatible API in front of GPU (llama.cpp) and NPU (OpenVINO) backends."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+authors = [{ name = "Joffray Braga" }]
+
+# Base dependencies: the serving layer only (contract + router + ASGI app).
+# Deliberately minimal: no GPU (CUDA/llama.cpp) nor NPU (OpenVINO) dependency here. Those
+# live in dedicated extras (see below) and in separate virtual environments.
+dependencies = [
+    "fastapi>=0.115",   # ASGI framework: carries the OpenAI-compatible contract
+    "uvicorn>=0.32",    # ASGI server
+    "httpx>=0.28.1",    # HTTP client (proxy to the GPU/NPU backends on localhost)
+    "pydantic>=2.9",    # validation (model->backend registry, request/response schemas)
+]
+
+# --- Extras / separate venvs (DO NOT mix) -----------------------------------------------
+# `jbr-inference` is ONE modular repository delivered through uv extras, but each backend
+# lives in ITS OWN virtual environment: the GPU (CUDA) and NPU (OpenVINO) dependencies
+# never share a Python environment. The venv location is driven by the
+# UV_PROJECT_ENVIRONMENT environment variable (`-p`/`--python` selects the INTERPRETER, not
+# the venv path):
+#   uv sync                                             -> base venv (.venv/): serving + CI + fake backend
+#   UV_PROJECT_ENVIRONMENT=.venv-gpu \
+#     uv sync --extra gpu --python 3.12                 -> dedicated GPU venv (.venv-gpu/): llama.cpp-server backend
+#   UV_PROJECT_ENVIRONMENT=.venv-npu \
+#     uv sync --extra npu --python 3.12                 -> dedicated NPU venv (.venv-npu/): OpenVINO backend
+#   uv sync --extra all        -> reserved for cross-cutting development needs (never for real serving/CI)
+# Mixed mode (GPU + NPU active at the same time) is NOT a shared venv: it emerges from the
+# model->backend registry (jbr_inference/models/registry.*) consumed by the router. Each
+# backend runs in its own process/venv and the router orchestrates them through the common API.
+[project.optional-dependencies]
+# llama-cpp-python[server] provides both the CUDA binding (through a prebuilt wheel, see
+# [tool.uv.sources]/[[tool.uv.index]] below: no local CUDA toolchain required) and its embedded
+# OpenAI-compatible server (`python -m llama_cpp.server`). It is only installed in the
+# dedicated .venv-gpu (never in the base venv nor in CI, whose runners have no GPU):
+# jbr_inference/backends/gpu/adapter.py only depends on httpx (a base dependency) because it
+# PROXIES over HTTP to that server. It never imports `llama_cpp` directly, so
+# `jbr_inference/serving/app.py` can wire it without coupling the base venv to CUDA.
+gpu = ["llama-cpp-python[server]==0.3.34"]
+# NPU backend dependencies. Two distinct uses within this single extra (WSL only: the native
+# Windows venv that actually serves the NPU is NOT managed by uv, see
+# jbr_inference/backends/npu/README.md):
+#  - conversion/quantization (optimum-intel/nncf/transformers/torch): heavy, development-only,
+#    never part of the service runtime (jbr_inference/backends/npu/convert_model.py);
+#  - `openvino`+`tokenizers` (pulled transitively by optimum-intel[openvino]) also allow
+#    running jbr_inference/backends/npu/server.py LOCALLY on WSL with device=CPU: handy to
+#    iterate on and validate the HTTP contract without going through the Windows interop on
+#    every change, and an empirical proof of Linux portability (same server.py, two OSes).
+# jbr_inference/backends/npu/adapter.py and config.py only depend on httpx (a base
+# dependency): wiring the npu backend in serving/app.py never couples the base venv.
+npu = [
+    "optimum-intel[openvino]>=1.24",
+    "nncf>=2.15",
+    # Pinned <5: `transformers==5.0.0` breaks the slow->fast tokenizer conversion of the
+    # CamemBERT SentencePiece Unigram tokenizer (`TypeError: argument 'vocab': 'str' object
+    # cannot be converted to 'PyTuple'`), an upstream regression rather than a usage error.
+    # Fixed in 5.5.0 (verified empirically: export + quantization + compile + inference
+    # identical to 4.57.6), BUT `optimum-intel` (latest published release, 2.0.0 at the time
+    # of writing) declares a HARD `transformers<5.1` constraint in its own metadata:
+    # `uv sync --extra npu` refuses to resolve `transformers>=5.5,<6` with
+    # `optimum-intel>=1.24` (unsatisfiable conflict), even though a plain `pip install`
+    # allows it with a warning. This is a real upstream gap, not a choice of this repository.
+    # The two CVEs (CVE-2026-4372, CVE-2026-5241) reported by the `trivy` gate for this
+    # version are therefore documented in `.trivyignore` rather than followed by an
+    # unresolvable pin. To be reassessed as soon as a release of `optimum-intel` raises this cap.
+    "transformers>=4.46,<5",
+    "torch>=2.5",
+    # Required to convert the CamemBERT SentencePiece tokenizer into a "fast" tokenizer (Rust
+    # `tokenizers` backend, exportable as tokenizer.json). Without it,
+    # `AutoTokenizer.from_pretrained` fails during the conversion.
+    "sentencepiece>=0.2.2",
+    "protobuf>=5.28",
+]
+# = gpu + npu, reserved for cross-cutting development needs (e.g. lint/typecheck on the whole repo).
+# NEVER installed as-is to serve a real backend (it would break the separate-venvs discipline).
+all = ["jbr-inference[gpu]", "jbr-inference[npu]"]
+
+# Development dependencies (shared by all venvs, never in a gpu/npu/all extra): test runner,
+# lint/format, vulnerability audit (pip-audit) and CycloneDX SBOM generation.
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.4",
+    "pip-audit>=2.10.1",
+    "cyclonedx-bom>=6.0",
+]
+
+# --- Prebuilt CUDA wheel for llama-cpp-python --------------------------------------------
+# Third-party index (GitHub Pages of the abetlen/llama-cpp-python project) publishing
+# prebuilt CUDA wheels: avoids installing a local CUDA toolchain to compile the binding.
+# `explicit = true`: this index is only consulted for the `llama-cpp-python` package (see
+# [tool.uv.sources] below), never as a general source: a base `uv sync` (and CI) never
+# touches it because the [gpu] extra is not installed there. cu125 is the most recent CUDA
+# version published by this index at the time of writing (forward-compatible with newer
+# drivers).
+[[tool.uv.index]]
+name = "llama-cpp-python-cu125"
+url = "https://abetlen.github.io/llama-cpp-python/whl/cu125"
+explicit = true
+
+[tool.uv.sources]
+llama-cpp-python = { index = "llama-cpp-python-cu125" }
+
+[project.urls]
+Homepage = "https://github.com/jbr589/jbr-inference"
+Repository = "https://github.com/jbr589/jbr-inference"
+Issues = "https://github.com/jbr589/jbr-inference/issues"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# A single `jbr_inference` namespace (sub-packages serving, models, backends, bench). The wheel
+# only carries the package code and its data (models/registry.toml): documentation (*.md) is
+# excluded explicitly; proofs, benchmark results and NPU spike notes live under docs/ and
+# scripts/, outside the package.
+[tool.hatch.build.targets.wheel]
+packages = ["jbr_inference"]
+exclude = ["**/*.md"]
+
+# --- Lint/format configuration ----------------------------------------------------------
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+# Deliberately measured rule set: pyflakes/pycodestyle + import order + bugbear (common
+# pitfalls) + pyupgrade.
+select = ["E", "F", "I", "B", "UP"]
+
+# --- Tests (gpu/npu markers: CI runs with -m "not gpu and not npu") ----------------------
+[tool.pytest.ini_options]
+markers = [
+    "gpu: exercises the real GPU backend (llama.cpp-server CUDA) — needs a local GPU, deselected in CI (runners without a GPU).",
+    "npu: exercises the real NPU backend (native Windows OpenVINO service or CPU fallback) — needs the local NPU environment, deselected in CI (runners without an NPU).",
+]

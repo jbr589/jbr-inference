@@ -1,0 +1,239 @@
+{
+  "generated_at_utc": "2026-07-21T12:54:43.637005+00:00",
+  "results": [
+    {
+      "target": "gpu",
+      "model_id": "qwen2.5-7b-instruct-q4km",
+      "task": "chat",
+      "status": "ok",
+      "n_requests": 3,
+      "n_errors": 0,
+      "latency_p50_s": 0.0822,
+      "latency_p95_s": 0.344,
+      "quality_passed": 3,
+      "quality_total": 3,
+      "throughput_tokens_per_s_approx": 5.95,
+      "captures": [
+        {
+          "request": {
+            "model": "qwen2.5-7b-instruct-q4km",
+            "messages": [
+              {
+                "role": "user",
+                "content": "Quelle est la capitale de l'Italie ? Réponds uniquement par le nom de la ville."
+              }
+            ]
+          },
+          "response": {
+            "id": "chatcmpl-673f0457bb3b4f598f8879bd",
+            "object": "chat.completion",
+            "created": 1784638483,
+            "model": "qwen2.5-7b-instruct-q4km",
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": " Rome"
+                },
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "latency_s": 0.3439726819997304,
+          "ok": true,
+          "quality_passed": true,
+          "error": null
+        },
+        {
+          "request": {
+            "model": "qwen2.5-7b-instruct-q4km",
+            "messages": [
+              {
+                "role": "user",
+                "content": "Combien font neuf plus trois ? Réponds uniquement par le chiffre."
+              }
+            ]
+          },
+          "response": {
+            "id": "chatcmpl-25a202806a534c80902cae6b",
+            "object": "chat.completion",
+            "created": 1784638483,
+            "model": "qwen2.5-7b-instruct-q4km",
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "12"
+                },
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "latency_s": 0.08220267499928013,
+          "ok": true,
+          "quality_passed": true,
+          "error": null
+        },
+        {
+          "request": {
+            "model": "qwen2.5-7b-instruct-q4km",
+            "messages": [
+              {
+                "role": "user",
+                "content": "Quel est l'oppose du mot chaud ? Réponds en un seul mot."
+              }
+            ]
+          },
+          "response": {
+            "id": "chatcmpl-6028e3cc23a748e3bc610010",
+            "object": "chat.completion",
+            "created": 1784638483,
+            "model": "qwen2.5-7b-instruct-q4km",
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "Froid"
+                },
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "latency_s": 0.07776720599940745,
+          "ok": true,
+          "quality_passed": true,
+          "error": null
+        }
+      ]
+    },
+    {
+      "target": "npu",
+      "model_id": "ner-anonymizer-fr-int8",
+      "task": "anonymize",
+      "status": "ok",
+      "n_requests": 3,
+      "n_errors": 0,
+      "latency_p50_s": 0.0302,
+      "latency_p95_s": 0.031,
+      "quality_passed": 3,
+      "quality_total": 3,
+      "throughput_requests_per_s": 32.8,
+      "captures": [
+        {
+          "request": {
+            "model": "ner-anonymizer-fr-int8",
+            "text": "Le service client de Claire Petit chez Dupont Informatique se trouve a Nantes."
+          },
+          "response": {
+            "model": "ner-anonymizer-fr-int8",
+            "entities": [
+              {
+                "text": "Claire Petit",
+                "label": "I-PER",
+                "start": 21,
+                "end": 33
+              },
+              {
+                "text": "Dupont Informatique",
+                "label": "I-ORG",
+                "start": 39,
+                "end": 58
+              },
+              {
+                "text": "Nantes",
+                "label": "I-LOC",
+                "start": 71,
+                "end": 77
+              }
+            ],
+            "anonymized_text": "Le service client de [I-PER] chez [I-ORG] se trouve a [I-LOC]."
+          },
+          "latency_s": 0.031048495999129955,
+          "ok": true,
+          "quality_passed": true,
+          "error": null
+        },
+        {
+          "request": {
+            "model": "ner-anonymizer-fr-int8",
+            "text": "Bonjour, je m'appelle Marc Lefevre, j'habite a Toulouse et je travaille chez Solutions Ouest depuis 2019."
+          },
+          "response": {
+            "model": "ner-anonymizer-fr-int8",
+            "entities": [
+              {
+                "text": "Marc Lefevre",
+                "label": "I-PER",
+                "start": 22,
+                "end": 34
+              },
+              {
+                "text": "Toulouse",
+                "label": "I-LOC",
+                "start": 47,
+                "end": 55
+              },
+              {
+                "text": "Solutions Ouest",
+                "label": "I-ORG",
+                "start": 77,
+                "end": 92
+              }
+            ],
+            "anonymized_text": "Bonjour, je m'appelle [I-PER], j'habite a [I-LOC] et je travaille chez [I-ORG] depuis 2019."
+          },
+          "latency_s": 0.030220919001294533,
+          "ok": true,
+          "quality_passed": true,
+          "error": null
+        },
+        {
+          "request": {
+            "model": "ner-anonymizer-fr-int8",
+            "text": "Contactez Julie Moreau a Strasbourg pour plus d'informations."
+          },
+          "response": {
+            "model": "ner-anonymizer-fr-int8",
+            "entities": [
+              {
+                "text": "Julie Moreau",
+                "label": "I-PER",
+                "start": 10,
+                "end": 22
+              },
+              {
+                "text": "Strasbourg",
+                "label": "I-LOC",
+                "start": 25,
+                "end": 35
+              }
+            ],
+            "anonymized_text": "Contactez [I-PER] a [I-LOC] pour plus d'informations."
+          },
+          "latency_s": 0.030182178001268767,
+          "ok": true,
+          "quality_passed": true,
+          "error": null
+        }
+      ]
+    }
+  ]
+}
