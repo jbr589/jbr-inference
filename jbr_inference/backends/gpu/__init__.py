@@ -1,1 +1,1 @@
-"""Adaptateur backend GPU : llama.cpp-server (CUDA) derrière l'API commune."""
+"""GPU backend adapter: llama.cpp-server (CUDA) behind the common API."""

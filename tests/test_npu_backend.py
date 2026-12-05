@@ -1,24 +1,24 @@
-"""Tests du backend NPU.
+"""Tests of the NPU backend.
 
-Hors-ligne (`not npu`, tournent en CI, aucune dépendance à `openvino`/`tokenizers` — pas
-l'extra `[npu]` installé) :
-  - `jbr_inference/backends/npu/inference.py` (logique pure : padding, masque, regroupement de
-  spans,
-    anonymisation) exercée directement, sans modèle ni tokenizer réel ;
-  - `NpuBackendConfig` (vocabulaire fermé `device`, défauts/overrides d'env) ;
-  - `jbr_inference/backends/npu/server.py` : routage HTTP réel (`ThreadingHTTPServer` sur un port
-    éphémère) avec un encodeur FACTICE (`NerEncoder` est un `Protocol` — un simple objet
-    dupliquant l'interface suffit, aucun modèle OpenVINO requis) ;
-  - `OpenVinoNpuBackend` exercé via `httpx.MockTransport` (aucune dépendance réseau) ;
-  - routage bout-en-bout via le registre réel ;
-  - zéro-couplage avec `jbr_inference/backends/gpu/` (AST, symétrique de
+Offline (`not npu`, run in CI, no dependency on `openvino`/`tokenizers`, i.e. without
+the `[npu]` extra installed):
+  - `jbr_inference/backends/npu/inference.py` (pure logic: padding, mask, span
+  grouping,
+    anonymisation) exercised directly, without a real model or tokenizer;
+  - `NpuBackendConfig` (closed vocabulary `device`, env defaults/overrides);
+  - `jbr_inference/backends/npu/server.py`: real HTTP routing (`ThreadingHTTPServer` on an
+    ephemeral port) with a DUMMY encoder (`NerEncoder` is a `Protocol`: a plain object
+    duplicating the interface is enough, no OpenVINO model required);
+  - `OpenVinoNpuBackend` exercised via `httpx.MockTransport` (no network dependency);
+  - end-to-end routing through the real registry;
+  - zero-coupling with `jbr_inference/backends/gpu/` (AST, symmetric to
     `tests/test_gpu_backend.py::test_backends_gpu_never_imports_npu`).
 
-`@pytest.mark.npu` (skippé en CI, cf. le marqueur dans `pyproject.toml`) : exerce
-le VRAI service NPU (Windows natif ou repli CPU) — nécessite d'avoir suivi
-`jbr_inference/backends/npu/README.md` (conversion du modèle, service lancé, `JBR_NPU_BASE_URL`
-pointant
-dessus) avant de lancer `uv run pytest -m npu`.
+`@pytest.mark.npu` (skipped in CI, see the marker in `pyproject.toml`): exercises
+the REAL NPU service (native Windows or CPU fallback); it requires having followed
+`jbr_inference/backends/npu/README.md` (model conversion, service started, `JBR_NPU_BASE_URL`
+pointing
+at it) before running `uv run pytest -m npu`.
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ def _config(**overrides: object) -> NpuBackendConfig:
     return base.__class__(**{**base.__dict__, **overrides})
 
 
-# --- jbr_inference/backends/npu/inference.py (pur) ---------------------------------------------
+# --- jbr_inference/backends/npu/inference.py (pure) --------------------------------------------
 
 
 def test_pad_or_truncate_pads_short_sequences() -> None:
@@ -92,7 +92,7 @@ def test_build_attention_mask_clamps_out_of_range_length() -> None:
 
 
 def test_extract_entities_merges_consecutive_same_label_tokens() -> None:
-    text = "Jean Dupont habite a Lyon"
+    text = "Jean Dupont habite a Lyon"  # French input: the NER model is French-language
     predictions = [
         TokenPrediction(label="O", start=0, end=0),  # <s>
         TokenPrediction(label="I-PER", start=0, end=4),  # Jean
@@ -115,18 +115,18 @@ def test_extract_entities_ignores_special_and_outside_tokens() -> None:
         TokenPrediction(label="O", start=0, end=4),
         TokenPrediction(label="O", start=0, end=0),
     ]
-    assert extract_entities(predictions, text="Salut") == []
+    assert extract_entities(predictions, text="Salut") == []  # French input (French-language NER)
 
 
 def test_extract_entities_trims_leading_space_from_sentencepiece_offset() -> None:
-    """Chez ce tokenizer SentencePiece (marqueur `▁`), le premier sous-mot d'un span NER
-    porte un offset qui inclut l'espace précédent (ex. `(12, 24)` pour `" Jean Dupont"`,
-    constaté sur le vrai modèle) — `extract_entities` doit recadrer le span
-    sur le texte réel, jamais renvoyer une entité avec un espace en tête."""
-    text = "Mon collegue Jean Dupont habite a Lyon."
+    """With this SentencePiece tokenizer (marker `▁`), the first subword of a NER span
+    carries an offset that includes the preceding space (e.g. `(12, 24)` for `" Jean Dupont"`,
+    seen on the real model); `extract_entities` must trim the span
+    to the real text, never return an entity with a leading space."""
+    text = "Mon collegue Jean Dupont habite a Lyon."  # French input (French-language NER)
     predictions = [
-        TokenPrediction(label="I-PER", start=12, end=17),  # "▁Jean" (inclut l'espace)
-        TokenPrediction(label="I-PER", start=17, end=24),  # "▁Dupont" (idem)
+        TokenPrediction(label="I-PER", start=12, end=17),  # "▁Jean" (includes the space)
+        TokenPrediction(label="I-PER", start=17, end=24),  # "▁Dupont" (same)
         TokenPrediction(label="O", start=24, end=31),
     ]
     entities = extract_entities(predictions, text=text)
@@ -147,15 +147,15 @@ def test_extract_entities_splits_adjacent_different_labels() -> None:
 
 
 def test_anonymize_text_replaces_spans_right_to_left() -> None:
-    text = "Jean habite a Paris"
+    text = "Jean habite a Paris"  # French input: the NER model is French-language
     entities = [
         {"text": "Jean", "label": "I-PER", "start": 0, "end": 4},
         {"text": "Paris", "label": "I-LOC", "start": 14, "end": 19},
-    ]
+    ]  # French input and output: the NER model is French-language
     assert anonymize_text(text, entities) == "[I-PER] habite a [I-LOC]"
 
 
-def test_anonymize_text_no_entities_is_noop() -> None:
+def test_anonymize_text_no_entities_is_noop() -> None:  # French input (French-language NER)
     assert anonymize_text("rien a signaler", []) == "rien a signaler"
 
 
@@ -179,7 +179,7 @@ def test_config_from_env_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(var, raising=False)
     config = NpuBackendConfig.from_env()
     assert config.device == "NPU"
-    assert config.host == "127.0.0.1"  # portable par défaut, jamais 0.0.0.0
+    assert config.host == "127.0.0.1"  # portable by default, never 0.0.0.0
     assert config.port == 8090
     assert config.base_url == "http://127.0.0.1:8090"
     assert config.seq_len == 128
@@ -200,19 +200,19 @@ def test_config_from_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_config_invalid_device_warns_and_falls_back(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Vocabulaire fermé : une valeur hors table (`device`) n'est jamais castée en
-    silence — WARN + repli sur le défaut documenté (`NPU`), jamais propagée telle
-    quelle vers `openvino.Core().compile_model()`."""
+    """Closed vocabulary: a value outside the table (`device`) is never cast
+    silently: WARN + fallback to the documented default (`NPU`), never passed on as
+    is to `openvino.Core().compile_model()`."""
     monkeypatch.setenv("JBR_NPU_DEVICE", "GPU")
     with caplog.at_level("WARNING"):
         config = NpuBackendConfig.from_env()
     assert config.device == "NPU"
-    assert any("hors vocabulaire ferm" in record.message for record in caplog.records)
+    assert any("outside the closed vocabulary" in record.message for record in caplog.records)
 
 
 def test_resolve_wsl_gateway_ip_parses_default_route(monkeypatch: pytest.MonkeyPatch) -> None:
-    """La passerelle est lue après `via` dans la sortie de `ip route show default`
-    (sortie simulée : le test ne dépend pas de l'hôte)."""
+    """The gateway is read after `via` in the output of `ip route show default`
+    (simulated output: the test does not depend on the host)."""
 
     def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(
@@ -226,7 +226,7 @@ def test_resolve_wsl_gateway_ip_parses_default_route(monkeypatch: pytest.MonkeyP
 def test_resolve_wsl_gateway_ip_returns_none_when_unresolvable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Commande `ip` absente ou sans route par défaut : `None`, jamais d'exception."""
+    """`ip` command missing or no default route: `None`, never an exception."""
 
     def missing_ip(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
         raise FileNotFoundError("ip")
@@ -241,11 +241,11 @@ def test_resolve_wsl_gateway_ip_returns_none_when_unresolvable(
     assert resolve_wsl_gateway_ip() is None
 
 
-# --- jbr_inference/backends/npu/server.py : routage HTTP réel, encodeur FACTICE -----------------
+# --- jbr_inference/backends/npu/server.py: real HTTP routing, DUMMY encoder ---------------------
 
 
 class _FakeEncoder:
-    """Duck-type de `NerEncoder` (Protocol) — aucun OpenVINO/tokenizer requis."""
+    """Duck-type of `NerEncoder` (Protocol): no OpenVINO/tokenizer required."""
 
     device = "CPU"
     model_id = "fake-npu-model"
@@ -253,7 +253,7 @@ class _FakeEncoder:
     def anonymize(self, text: str) -> dict[str, object]:
         return {
             "entities": [{"text": "Test", "label": "I-PER", "start": 0, "end": 4}],
-            "anonymized_text": "[I-PER] anonymise",
+            "anonymized_text": "[I-PER] anonymise",  # French output (NER is French)
             "device": self.device,
         }
 
@@ -293,7 +293,7 @@ def test_server_anonymize_endpoint(running_server: tuple[str, int]) -> None:
     resp = conn.getresponse()
     assert resp.status == 200
     body = json.loads(resp.read())
-    assert body["anonymized_text"] == "[I-PER] anonymise"
+    assert body["anonymized_text"] == "[I-PER] anonymise"  # French output (NER is French)
     assert body["entities"][0]["label"] == "I-PER"
 
 
@@ -315,7 +315,7 @@ def test_server_unknown_path_returns_404(running_server: tuple[str, int]) -> Non
     assert resp.status == 404
 
 
-# --- OpenVinoNpuBackend, hors-ligne via httpx.MockTransport ------------------------
+# --- OpenVinoNpuBackend, offline via httpx.MockTransport ---------------------------
 
 
 def test_health_true_when_service_responds_200() -> None:
@@ -360,15 +360,15 @@ def test_run_maps_real_service_response() -> None:
             200,
             json={
                 "entities": [{"text": "Paris", "label": "I-LOC", "start": 14, "end": 19}],
-                "anonymized_text": "Jean habite a [I-LOC]",
+                "anonymized_text": "Jean habite a [I-LOC]",  # French output (NER is French)
                 "device": "NPU",
             },
         )
 
     backend = OpenVinoNpuBackend(_config(), transport=httpx.MockTransport(handler))
-    result = backend.run(
+    result = backend.run(  # French input: the NER model is French-language
         model="ner-anonymizer-fr-int8", task="anonymize", payload={"text": "Jean habite a Paris"}
-    )
+    )  # French output (NER is French)
     assert result["anonymized_text"] == "Jean habite a [I-LOC]"
     assert result["entities"][0]["label"] == "I-LOC"
 
@@ -378,7 +378,7 @@ def test_run_raises_backend_unavailable_on_raw_network_exception() -> None:
         raise httpx.ConnectError("connection refused", request=request)
 
     backend = OpenVinoNpuBackend(_config(), transport=httpx.MockTransport(handler))
-    with pytest.raises(BackendUnavailableError):
+    with pytest.raises(BackendUnavailableError):  # French input (French-language NER)
         backend.run(model="ner-anonymizer-fr-int8", task="anonymize", payload={"text": "salut"})
 
 
@@ -388,15 +388,15 @@ def test_generate_raises_not_implemented_npu_only_serves_anonymize() -> None:
         backend.generate(model="ner-anonymizer-fr-int8", messages=[])
 
 
-# --- Routage bout-en-bout via le registre réel, sans toucher au routeur -----------
+# --- End-to-end routing via the real registry, without touching the router --------
 
 
 def test_registry_routes_npu_model_to_npu_backend_without_router_changes() -> None:
-    """Preuve du protocole neutre : le routeur
-    (`jbr_inference/serving/router.py`, inchangé par l'ajout du backend NPU) dispatche vers
-    l'adaptateur
-    NPU rien qu'en le câblant dans le dict `backends` — aucune ligne de `router.py` ne
-    connaît `OpenVinoNpuBackend`."""
+    """Proof of the neutral protocol: the router
+    (`jbr_inference/serving/router.py`, unchanged by the addition of the NPU backend) dispatches to
+    the adapter
+    NPU merely by wiring it into the `backends` dict; no line of `router.py`
+    knows `OpenVinoNpuBackend`."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
@@ -419,63 +419,63 @@ def test_registry_routes_npu_model_to_npu_backend_without_router_changes() -> No
 
 
 def test_registry_npu_model_returns_503_when_no_real_service_running() -> None:
-    """Sans service réel (health() -> False), le routeur répond 503 propre — jamais un
-    crash, jamais un 500 nu."""
+    """Without a real service (health() -> False), the router answers a clean 503; never a
+    crash, never a bare 500."""
     registry = ModelRegistry.load()
-    # port 1 (tcpmux, réservé) : jamais un service ici.
+    # port 1 (tcpmux, reserved): never a service here.
     unreachable_backend = OpenVinoNpuBackend(_config(port=1, base_url="http://127.0.0.1:1"))
     router = Router(registry=registry, backends={"fake": FakeBackend(), "npu": unreachable_backend})
 
-    with pytest.raises(ServingError) as exc_info:
+    with pytest.raises(ServingError) as exc_info:  # French input (French-language NER)
         router.anonymize(AnonymizeRequest(model="ner-anonymizer-fr-int8", text="salut"))
     assert exc_info.value.status_code == 503
     assert exc_info.value.code == "backend_unavailable"
 
 
-# --- Zéro couplage croisé avec jbr_inference/backends/gpu/ ---------------------------------------
+# --- Zero cross-coupling with jbr_inference/backends/gpu/ ----------------------------------------
 
 
 def test_backends_npu_never_imports_gpu() -> None:
-    """Vérifie statiquement qu'aucun module sous `jbr_inference/backends/npu/`
-    n'importe quoi que ce soit sous `jbr_inference/backends/gpu/` — symétrique de
+    """Statically checks that no module under `jbr_inference/backends/npu/`
+    imports anything under `jbr_inference/backends/gpu/`; symmetric to
     `tests/test_gpu_backend.py::test_backends_gpu_never_imports_npu`."""
     py_files = sorted(NPU_MODULE_DIR.glob("*.py"))
-    assert py_files, "jbr_inference/backends/npu/ doit contenir des modules Python"
+    assert py_files, "jbr_inference/backends/npu/ must contain Python modules"
     for path in py_files:
         tree = ast.parse(path.read_text(), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     assert "gpu" not in alias.name.split("."), (
-                        f"{path}: import interdit de {alias.name!r}"
+                        f"{path}: forbidden import of {alias.name!r}"
                     )
             elif isinstance(node, ast.ImportFrom) and node.module:
                 assert "gpu" not in node.module.split("."), (
-                    f"{path}: import interdit depuis {node.module!r}"
+                    f"{path}: forbidden import from {node.module!r}"
                 )
 
 
-# --- @pytest.mark.npu : vrai service, requis local uniquement ---------------------
+# --- @pytest.mark.npu: real service, required locally only -----------------------
 
 
 @pytest.mark.npu
 def test_real_npu_service_anonymize() -> None:
-    """Exerce le VRAI service NPU (cf. `jbr_inference/backends/npu/README.md` pour le lancer avant
-    ce
-    test — conversion du modèle, service Windows natif démarré, `JBR_NPU_BASE_URL`
-    pointant sur l'IP de la passerelle WSL). Skippé en CI (`-m "not npu"`)."""
+    """Exercises the REAL NPU service (see `jbr_inference/backends/npu/README.md` to start it before
+    this
+    test: model conversion, native Windows service started, `JBR_NPU_BASE_URL`
+    pointing at the IP of the WSL gateway). Skipped in CI (`-m "not npu"`)."""
     config = NpuBackendConfig.from_env()
     backend = OpenVinoNpuBackend(config)
     assert backend.health() is True, (
-        "service NPU indisponible — suivre jbr_inference/backends/npu/README.md"
-        " avant `pytest -m npu`"
+        "NPU service unavailable: follow jbr_inference/backends/npu/README.md"
+        " before `pytest -m npu`"
     )
     models = backend.available_models()
     assert models == [config.model_id]
 
     result = backend.run(
         model=config.model_id,
-        task="anonymize",
+        task="anonymize",  # French input: the NER model is French-language
         payload={"text": "Jean Dupont habite a Lyon et travaille chez Renault."},
     )
     assert isinstance(result["entities"], list)

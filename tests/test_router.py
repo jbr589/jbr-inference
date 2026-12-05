@@ -1,4 +1,4 @@
-"""Tests du routeur modèle->backend : dispatch, erreurs claires, dégradation."""
+"""Tests of the model->backend router: dispatch, clear errors, degradation."""
 
 import pytest
 
@@ -28,15 +28,16 @@ def test_list_models_returns_registry_entries(router: Router) -> None:
 
 def test_chat_routes_to_fake_backend(router: Router) -> None:
     req = ChatCompletionRequest(
-        model="fake-chat-7b", messages=[ChatMessage(role="user", content="salut")]
+        model="fake-chat-7b", messages=[ChatMessage(role="user", content="hi")]
     )
     response = router.chat(req)
     assert response.model == "fake-chat-7b"
     assert response.choices[0].message.role == "assistant"
-    assert "salut" in response.choices[0].message.content
+    assert "hi" in response.choices[0].message.content
 
 
 def test_anonymize_routes_to_fake_backend(router: Router) -> None:
+    # French input: the NER model is French-language.
     req = AnonymizeRequest(model="fake-anonymizer", text="Jean habite a Paris")
     response = router.anonymize(req)
     labels = {entity.label for entity in response.entities}
@@ -55,7 +56,8 @@ def test_unknown_model_raises_clear_error(router: Router) -> None:
 
 
 def test_task_mismatch_raises_clear_error(router: Router) -> None:
-    # fake-chat-7b est enregistré pour `chat`, pas `anonymize`.
+    # fake-chat-7b is registered for `chat`, not `anonymize`.
+    # French input: the NER model is French-language.
     req = AnonymizeRequest(model="fake-chat-7b", text="peu importe")
     with pytest.raises(ServingError) as exc_info:
         router.anonymize(req)
@@ -76,8 +78,8 @@ def test_unavailable_backend_raises_clear_error(registry: ModelRegistry) -> None
 
 
 def test_backend_missing_from_wiring_raises_clear_error(registry: ModelRegistry) -> None:
-    # Le modèle gpu/npu existe dans le registre mais aucun backend correspondant
-    # n'est câblé (cas réel tant que les adaptateurs GPU/NPU ne sont pas branchés).
+    # The gpu/npu model exists in the registry but no matching backend
+    # is wired (real case as long as the GPU/NPU adapters are not plugged in).
     router = Router(registry=registry, backends={})
     req = ChatCompletionRequest(
         model="fake-chat-7b", messages=[ChatMessage(role="user", content="hi")]

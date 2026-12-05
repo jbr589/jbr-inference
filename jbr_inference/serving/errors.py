@@ -1,18 +1,18 @@
-"""Erreurs claires du contrat serving — jamais un 500 nu.
+"""Clear errors of the serving contract — never a bare 500.
 
-`ServingError` est traduite en réponse JSON par le handler FastAPI enregistré
-dans `jbr_inference/serving/app.py`, dans une enveloppe proche du format d'erreur OpenAI
-(`{"error": {"message", "type", "code"}}`). Écart documenté : `code` porte
-aussi des valeurs propres à jbr-inference qui n'existent pas dans l'API
-OpenAI (`backend_unavailable`, `task_not_supported`) — le routage
-modèle->backend et le mode mixte n'ont pas d'équivalent côté OpenAI.
+`ServingError` is translated into a JSON response by the FastAPI handler registered
+in `jbr_inference/serving/app.py`, in an envelope close to the OpenAI error format
+(`{"error": {"message", "type", "code"}}`). Documented deviation: `code` also
+carries jbr-inference-specific values that do not exist in the OpenAI
+API (`backend_unavailable`, `task_not_supported`) — model->backend
+routing and mixed mode have no OpenAI equivalent.
 """
 
 from typing import Any
 
 
 class ServingError(Exception):
-    """Erreur HTTP claire portée par le contrat serving (jamais un 500 nu)."""
+    """Clear HTTP error carried by the serving contract (never a bare 500)."""
 
     def __init__(self, status_code: int, message: str, *, error_type: str, code: str) -> None:
         super().__init__(message)
@@ -22,12 +22,12 @@ class ServingError(Exception):
         self.code = code
 
     def to_body(self) -> dict[str, Any]:
-        """Enveloppe JSON de la réponse d'erreur (proche du format OpenAI)."""
+        """JSON envelope of the error response (close to the OpenAI format)."""
         return {"error": {"message": self.message, "type": self.error_type, "code": self.code}}
 
 
 def model_not_found(model_id: str) -> ServingError:
-    """404 — `model_id` n'existe pas (ou a été écarté) dans le registre."""
+    """404 — `model_id` does not exist (or was discarded) in the registry."""
     return ServingError(
         404,
         f"The model '{model_id}' does not exist in the registry.",
@@ -37,7 +37,7 @@ def model_not_found(model_id: str) -> ServingError:
 
 
 def task_not_supported(model_id: str, requested_task: str, actual_task: str) -> ServingError:
-    """400 — le modèle existe mais pas pour la tâche demandée (ex. chat sur un anonymizer)."""
+    """400 — the model exists but not for the requested task (e.g. chat on an anonymizer)."""
     return ServingError(
         400,
         f"Model '{model_id}' does not support task '{requested_task}' "
@@ -48,10 +48,10 @@ def task_not_supported(model_id: str, requested_task: str, actual_task: str) -> 
 
 
 def backend_unavailable(backend_name: str) -> ServingError:
-    """503 — le backend résolu par le registre n'est pas câblé ou n'est pas prêt.
+    """503 — the backend resolved by the registry is not wired or not ready.
 
-    Pas de code OpenAI natif pour ce cas (OpenAI ne route pas vers des backends
-    locaux hétérogènes) — extension documentée du contrat.
+    No native OpenAI code for this case (OpenAI does not route to heterogeneous
+    local backends) — documented extension of the contract.
     """
     return ServingError(
         503,

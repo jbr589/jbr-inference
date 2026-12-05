@@ -1,21 +1,20 @@
-"""Adaptateur backend NPU — implémente le protocole `Backend`.
+"""NPU backend adapter: implements the `Backend` protocol.
 
-Patron IDENTIQUE à `jbr_inference/backends/gpu/adapter.py` : mode d'intégration **proxy HTTP**,
-jamais
-l'embarquement direct d'`openvino`/`tokenizers`. `OpenVinoNpuBackend` ne dépend que de
-`httpx` (déjà une dépendance de BASE du projet) — elle s'importe donc sans erreur dans le
-venv de base (celui de `jbr_inference.serving`, de la CI), qui n'a jamais OpenVINO. Le service réel
-(`jbr_inference/backends/npu/server.py`) tourne dans un process séparé (Windows natif aujourd'hui,
-lancé via l'interop `powershell.exe`/`cmd.exe` — cf. `jbr_inference/backends/npu/README.md`), jamais
-embarqué dans ce process. `jbr_inference/serving/app.py` câble `OpenVinoNpuBackend()` par défaut :
-hors-ligne (CI, pas de service NPU démarré), `health()` renvoie `False` (connexion
-refusée) → le routeur répond 503 `backend_unavailable`, jamais une erreur d'import ni un
-crash au démarrage de l'app.
+IDENTICAL pattern to `jbr_inference/backends/gpu/adapter.py`: **HTTP proxy** integration mode,
+never direct embedding of `openvino`/`tokenizers`. `OpenVinoNpuBackend` depends only on
+`httpx` (already a BASE dependency of the project), so it imports without error in the
+base venv (the one of `jbr_inference.serving`, and of CI), which never has OpenVINO. The real
+service (`jbr_inference/backends/npu/server.py`) runs in a separate process (native Windows
+today, started through the `powershell.exe`/`cmd.exe` interop; see
+`jbr_inference/backends/npu/README.md`), never embedded in this process.
+`jbr_inference/serving/app.py` wires `OpenVinoNpuBackend()` by default: offline (CI, no NPU
+service started), `health()` returns `False` (connection refused) → the router answers
+503 `backend_unavailable`, never an import error nor a crash at app start-up.
 
-Zéro couplage croisé : ce module n'importe et n'importera jamais rien sous
-`jbr_inference/backends/gpu/` (vérifié par
-`tests/test_npu_backend.py::test_backends_npu_never_imports_gpu`, symétrique du test
-inverse `tests/test_gpu_backend.py::test_backends_gpu_never_imports_npu`).
+Zero cross-coupling: this module never imports, and never will import, anything under
+`jbr_inference/backends/gpu/` (checked by
+`tests/test_npu_backend.py::test_backends_npu_never_imports_gpu`, symmetric to the
+inverse test `tests/test_gpu_backend.py::test_backends_gpu_never_imports_npu`).
 """
 
 from __future__ import annotations
@@ -29,12 +28,12 @@ from jbr_inference.serving.backends.base import BackendUnavailableError
 
 
 class OpenVinoNpuBackend:
-    """Backend NPU — proxifie en HTTP vers `jbr_inference/backends/npu/server.py` déjà lancé.
+    """NPU backend: proxies over HTTP to an already running `jbr_inference/backends/npu/server.py`.
 
-    Implémente le protocole `Backend` (`jbr_inference/serving/backends/base.py`) : le routeur ne
-    connaît que cette interface, jamais OpenVINO directement. Ne sert QUE la tâche
-    `anonymize` via `run()` — `generate()` lève `NotImplementedError` (symétrique de
-    `LlamaCppGpuBackend.run()` pour la tâche `chat`, cf. `jbr_inference/models/registry.toml`).
+    Implements the `Backend` protocol (`jbr_inference/serving/backends/base.py`): the router
+    knows only this interface, never OpenVINO directly. Serves ONLY the `anonymize`
+    task via `run()`; `generate()` raises `NotImplementedError` (symmetric to
+    `LlamaCppGpuBackend.run()` for the `chat` task, see `jbr_inference/models/registry.toml`).
     """
 
     name = "npu"
@@ -53,7 +52,7 @@ class OpenVinoNpuBackend:
         )
 
     def health(self) -> bool:
-        """True si le service NPU répond 200 sur `/health` — jamais ne lève."""
+        """True if the NPU service answers 200 on `/health`; never raises."""
         try:
             resp = self._client.get("/health")
         except httpx.HTTPError:
@@ -61,8 +60,8 @@ class OpenVinoNpuBackend:
         return resp.status_code == 200
 
     def available_models(self) -> list[str]:
-        """Modèle effectivement servi par CE service (introspection réelle via
-        `/health`, pas une valeur en dur — le service n'en sert qu'un seul à la fois)."""
+        """Model actually served by THIS service (real introspection via
+        `/health`, not a hard-coded value: the service serves only one at a time)."""
         try:
             resp = self._client.get("/health")
             resp.raise_for_status()
@@ -75,18 +74,18 @@ class OpenVinoNpuBackend:
     def generate(
         self, *, model: str, messages: list[dict[str, str]], **params: Any
     ) -> dict[str, Any]:
-        """Le backend NPU ne sert que `anonymize` via `run()` (cf.
-        `jbr_inference/models/registry.toml`) — le routeur écarte déjà tout autre `task` avant
-        d'atteindre ce point (`task_not_supported`, 400). Levée défensive si jamais
-        invoqué directement."""
+        """The NPU backend serves only `anonymize` via `run()` (see
+        `jbr_inference/models/registry.toml`); the router already rejects any other `task` before
+        reaching this point (`task_not_supported`, 400). Defensive raise if ever
+        invoked directly."""
         raise NotImplementedError(
             f"OpenVinoNpuBackend only serves task 'anonymize' via run() (got model={model!r})"
         )
 
     def run(self, *, model: str, task: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """`POST /anonymize` réel — traduit toute panne réseau en
-        `BackendUnavailableError` (le routeur la mappe en 503 clair, jamais un 500 nu —
-        même défense en profondeur que le backend GPU)."""
+        """Real `POST /anonymize`: turns any network failure into
+        `BackendUnavailableError` (the router maps it to a clear 503, never a bare 500;
+        same defence in depth as the GPU backend)."""
         try:
             resp = self._client.post("/anonymize", json={"text": payload["text"]})
             resp.raise_for_status()

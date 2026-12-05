@@ -1,59 +1,59 @@
-# jbr_inference/serving/ — contrat commun (API OpenAI-compatible + routeur + backend fake)
+# jbr_inference/serving/ — common contract (OpenAI-compatible API + router + fake backend)
 
-Ossature dont **tous** les backends dépendent (GPU, NPU) — la clé de voûte du
-projet.
+Skeleton that **all** backends depend on (GPU, NPU) — the keystone of the
+project.
 
-- `app.py` — factory ASGI FastAPI (`create_app()`), câble le routeur sur
-  l'API OpenAI-compatible. `app` (module-level) = instance réelle
+- `app.py` — FastAPI ASGI factory (`create_app()`), wires the router onto the
+  OpenAI-compatible API. `app` (module-level) = the real instance
   (`uvicorn jbr_inference.serving.app:app`).
-- `schemas.py` — schémas pydantic des requêtes/réponses.
-- `router.py` — résout `model` -> entrée de registre (`jbr_inference/models/registry.py`)
-  -> backend, dispatche, traduit les erreurs (jamais de 500 nu). Ne connaît
-  que le protocole `Backend` — jamais un backend concret.
-- `errors.py` — `ServingError` (enveloppe proche du format d'erreur OpenAI)
-  + les 3 erreurs documentées : modèle inconnu (404 `model_not_found`), tâche
-  incompatible (400 `task_not_supported`), backend indisponible
+- `schemas.py` — pydantic schemas of the requests/responses.
+- `router.py` — resolves `model` -> registry entry (`jbr_inference/models/registry.py`)
+  -> backend, dispatches, translates errors (never a bare 500). Knows
+  only the `Backend` protocol — never a concrete backend.
+- `errors.py` — `ServingError` (envelope close to the OpenAI error format)
+  + the 3 documented errors: unknown model (404 `model_not_found`), incompatible
+  task (400 `task_not_supported`), unavailable backend
   (503 `backend_unavailable`).
-- `jbr_inference/serving/backends/base.py` — protocole `Backend` (`typing.Protocol`) que GPU/NPU/
-  fake implémentent chacun, sans jamais s'importer entre eux.
-- `jbr_inference/serving/backends/fake.py` — backend déterministe en mémoire, actif en tests/CI ;
-  `set_available(False)` simule une indisponibilité.
+- `jbr_inference/serving/backends/base.py` — `Backend` protocol (`typing.Protocol`) that GPU/NPU/
+  fake each implement, without ever importing one another.
+- `jbr_inference/serving/backends/fake.py` — deterministic in-memory backend, active in tests and CI;
+  `set_available(False)` simulates unavailability.
 
 ## API
 
-- `GET /v1/models` — liste les modèles valides du registre (format OpenAI
+- `GET /v1/models` — lists the registry's valid models (OpenAI format
   `{"object": "list", "data": [{"id", "object": "model", "owned_by"}]}` —
-  `owned_by` porte ici le backend qui sert le modèle, écart documenté).
-- `POST /v1/chat/completions` — chat (forme OpenAI : `model`, `messages[]` en
-  entrée ; `choices[0].message`, `usage` en sortie). Routé vers le backend du
-  modèle demandé.
-- `POST /v1/anonymize` — endpoint dédié (hors périmètre du schéma OpenAI) pour
-  la tâche encodeur NER/anonymisation du backend NPU :
+  `owned_by` here carries the backend that serves the model, a documented deviation).
+- `POST /v1/chat/completions` — chat (OpenAI shape: `model`, `messages[]` as
+  input; `choices[0].message`, `usage` as output). Routed to the backend of the
+  requested model.
+- `POST /v1/anonymize` — dedicated endpoint (outside the OpenAI schema) for
+  the NER/anonymisation encoder task of the NPU backend:
   `{model, text}` -> `{model, entities: [{text, label, start, end}], anonymized_text}`.
 
-## Erreurs
+## Errors
 
-Toute défaillance renvoie une enveloppe `{"error": {"message", "type", "code"}}`
-et un statut HTTP explicite — jamais un 500 nu :
+Every failure returns an envelope `{"error": {"message", "type", "code"}}`
+and an explicit HTTP status — never a bare 500:
 
-| cas                                   | status | `code`               |
+| case                                   | status | `code`               |
 |----------------------------------------|--------|-----------------------|
-| modèle absent du registre               | 404    | `model_not_found`     |
-| modèle enregistré pour une autre tâche  | 400    | `task_not_supported`  |
-| backend non câblé ou `health()` faux    | 503    | `backend_unavailable` |
+| model absent from the registry               | 404    | `model_not_found`     |
+| model registered for another task  | 400    | `task_not_supported`  |
+| backend not wired or `health()` false    | 503    | `backend_unavailable` |
 
-## Backends câblés par défaut
+## Backends wired by default
 
-`create_app()` sans argument câble `{"fake": FakeBackend(), "gpu": ..., "npu": ...}`
-(les adaptateurs GPU/NPU sont de simples proxys HTTP). Les modèles
-`backend = "gpu"` / `"npu"` du registre par défaut restent **routables** (visibles
-dans `/v1/models`) mais répondent 503 `backend_unavailable` tant qu'aucun serveur
-réel n'est lancé derrière l'adaptateur — comportement attendu du contrat, pas une
-panne.
+`create_app()` with no argument wires `{"fake": FakeBackend(), "gpu": ..., "npu": ...}`
+(the GPU/NPU adapters are simple HTTP proxies). The default registry's
+`backend = "gpu"` / `"npu"` models remain **routable** (visible
+in `/v1/models`) but answer 503 `backend_unavailable` as long as no real server
+is started behind the adapter — expected behaviour of the contract, not an
+outage.
 
-## Déploiement en service durable
+## Deploying as a durable service
 
-Pour installer le serving comme service systemd **`--user`** (loopback
-`127.0.0.1:8000`, opt-in admin via `JBR_INFERENCE_ENABLE_ADMIN=1`) :
+To install the serving as a **`--user`** systemd service (loopback
+`127.0.0.1:8000`, admin opt-in via `JBR_INFERENCE_ENABLE_ADMIN=1`):
 
 → **[../../docs/SERVING-SERVICE.md](../../docs/SERVING-SERVICE.md)**

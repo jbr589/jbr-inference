@@ -1,6 +1,6 @@
 [project]
 name = "jbr-inference"
-version = "0.1.1"
+version = "0.1.2"
 description = "Local inference service: one OpenAI-compatible API in front of GPU (llama.cpp) and NPU (OpenVINO) backends."
 readme = "README.md"
 requires-python = ">=3.11"

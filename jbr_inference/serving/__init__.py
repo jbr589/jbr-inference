@@ -1,1 +1,1 @@
-"""Contrat commun : API OpenAI-compatible, routeur modèle->backend, backend fake."""
+"""Common contract: OpenAI-compatible API, model->backend router, fake backend."""

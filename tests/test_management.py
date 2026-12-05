@@ -1,9 +1,9 @@
-"""Tests offline — surface de management : admin opt-in, garde Origin,
-lifecycle manager (subprocess mocké), état runtime loaded/unloaded dans /v1/models.
+"""Offline tests — management surface: opt-in admin, Origin guard,
+lifecycle manager (mocked subprocess), loaded/unloaded runtime state in /v1/models.
 
-Marquage : tout test qui exercerait un vrai subprocess GPU ou un vrai appel réseau
-est marqué @pytest.mark.gpu. Les tests ici sont 100% offline (subprocess mocké,
-jamais de vraie VRAM, jamais de réseau).
+Marking: any test that would exercise a real GPU subprocess or a real network call
+is marked @pytest.mark.gpu. The tests here are 100% offline (mocked subprocess,
+never any real VRAM, never any network).
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from jbr_inference.serving.app import _resolve_enable_admin, create_app
 from jbr_inference.serving.origin_guard import is_loopback_origin
 
 # ---------------------------------------------------------------------------
-# Helpers de registre de test
+# Test registry helpers
 # ---------------------------------------------------------------------------
 
 
@@ -62,12 +62,12 @@ def _registry_with(*entries: ModelEntry) -> ModelRegistry:
 
 
 # ---------------------------------------------------------------------------
-# Tests : garde Origin (module pur, aucune dépendance framework)
+# Tests: Origin guard (pure module, no framework dependency)
 # ---------------------------------------------------------------------------
 
 
 class TestOriginGuard:
-    """Tests du module jbr_inference/serving/origin_guard.py (pur, sans FastAPI)."""
+    """Tests of the jbr_inference/serving/origin_guard.py module (pure, no FastAPI)."""
 
     def test_none_origin_rejected(self) -> None:
         assert is_loopback_origin(None) is False
@@ -107,12 +107,12 @@ class TestOriginGuard:
 
 
 # ---------------------------------------------------------------------------
-# Tests : opt-in admin (vocabulaire fermé)
+# Tests: admin opt-in (closed vocabulary)
 # ---------------------------------------------------------------------------
 
 
 class TestEnableAdminResolver:
-    """Tests de _resolve_enable_admin (vocabulaire fermé)."""
+    """Tests of _resolve_enable_admin (closed vocabulary)."""
 
     def test_none_returns_false(self) -> None:
         assert _resolve_enable_admin(None) is False
@@ -129,7 +129,7 @@ class TestEnableAdminResolver:
         with caplog.at_level(logging.WARNING, logger="jbr_inference.serving.app"):
             result = _resolve_enable_admin("0")
         assert result is False
-        assert "hors vocab fermé" in caplog.text
+        assert "outside the closed vocabulary" in caplog.text
 
     def test_true_string_returns_false_with_warn(self, caplog: pytest.LogCaptureFixture) -> None:
         import logging
@@ -137,7 +137,7 @@ class TestEnableAdminResolver:
         with caplog.at_level(logging.WARNING, logger="jbr_inference.serving.app"):
             result = _resolve_enable_admin("true")
         assert result is False
-        assert "hors vocab fermé" in caplog.text
+        assert "outside the closed vocabulary" in caplog.text
 
     def test_yes_returns_false_with_warn(self, caplog: pytest.LogCaptureFixture) -> None:
         import logging
@@ -145,16 +145,16 @@ class TestEnableAdminResolver:
         with caplog.at_level(logging.WARNING, logger="jbr_inference.serving.app"):
             result = _resolve_enable_admin("yes")
         assert result is False
-        assert "hors vocab fermé" in caplog.text
+        assert "outside the closed vocabulary" in caplog.text
 
 
 # ---------------------------------------------------------------------------
-# Tests : montage / non-montage du router admin
+# Tests: mounting / not mounting the admin router
 # ---------------------------------------------------------------------------
 
 
 class TestAdminRouterMounting:
-    """Vérifie que le router admin est monté ssi enable_admin=True."""
+    """Check that the admin router is mounted iff enable_admin=True."""
 
     def _make_client(self, *, enable_admin: bool) -> TestClient:
         from jbr_inference.serving.backends.fake import FakeBackend
@@ -168,7 +168,7 @@ class TestAdminRouterMounting:
         return TestClient(app, raise_server_exceptions=False)
 
     def test_admin_not_mounted_by_default(self) -> None:
-        """Sans enable_admin, /admin/* renvoie 404 (route inexistante)."""
+        """Without enable_admin, /admin/* returns 404 (non-existent route)."""
         client = self._make_client(enable_admin=False)
         resp = client.post(
             "/admin/models/activate",
@@ -178,27 +178,27 @@ class TestAdminRouterMounting:
         assert resp.status_code == 404
 
     def test_admin_mounted_when_enabled(self) -> None:
-        """Avec enable_admin=True, /admin/models/activate existe (peu importe sa réponse)."""
+        """With enable_admin=True, /admin/models/activate exists (whatever its response)."""
         client = self._make_client(enable_admin=True)
-        # La route existe — status != 404 (le manager mocké peut donner 404 ou 200)
+        # The route exists — status != 404 (the mocked manager may give 404 or 200)
         resp = client.post(
             "/admin/models/activate",
             json={"model_id": "test-model-gpu"},
             headers={"origin": "http://localhost:3000"},
         )
-        # La route est montée — elle ne renvoie pas 404 "not found"
-        # (elle peut renvoyer 404 "model_not_found" ou 200, mais pas "Not Found" Starlette)
+        # The route is mounted — it does not return a "not found" 404
+        # (it may return 404 "model_not_found" or 200, but not a Starlette "Not Found")
         body = resp.json()
         assert "error" in body or body.get("status") == "ok"
 
 
 # ---------------------------------------------------------------------------
-# Tests : garde Origin via HTTP (middleware FastAPI)
+# Tests: Origin guard over HTTP (FastAPI middleware)
 # ---------------------------------------------------------------------------
 
 
 class TestOriginGuardMiddleware:
-    """Vérifie que la garde Origin refus 403 les requêtes non-loopback sur /admin/*."""
+    """Check that the Origin guard refuses non-loopback requests on /admin/* with 403."""
 
     def _make_admin_client(self) -> TestClient:
         from jbr_inference.serving.backends.fake import FakeBackend
@@ -228,18 +228,18 @@ class TestOriginGuardMiddleware:
         assert resp.json()["error"]["code"] == "origin_not_allowed"
 
     def test_loopback_origin_passes_guard(self) -> None:
-        """Avec une Origin loopback, la requête passe la garde (peut donner 200 ou 404 métier)."""
+        """With a loopback Origin, the request passes the guard (may give 200 or a business 404)."""
         client = self._make_admin_client()
         resp = client.post(
             "/admin/models/activate",
             json={"model_id": "test-model-gpu"},
             headers={"origin": "http://localhost:3000"},
         )
-        # La garde est passée — le code d'erreur n'est pas origin_not_allowed
+        # The guard is passed — the error code is not origin_not_allowed
         assert resp.status_code != 403
 
     def test_guard_does_not_apply_to_v1_routes(self) -> None:
-        """La garde Origin ne s'applique PAS aux routes /v1/*."""
+        """The Origin guard does NOT apply to /v1/* routes."""
         from jbr_inference.serving.backends.fake import FakeBackend
 
         registry = _registry_with(_fake_entry())
@@ -249,18 +249,18 @@ class TestOriginGuardMiddleware:
             enable_admin=False,
         )
         client = TestClient(app, raise_server_exceptions=False)
-        # Sans Origin, /v1/models doit fonctionner normalement (pas de garde)
+        # Without an Origin, /v1/models must work normally (no guard)
         resp = client.get("/v1/models")
         assert resp.status_code == 200
 
 
 # ---------------------------------------------------------------------------
-# Tests : état runtime loaded/unloaded dans /v1/models
+# Tests: loaded/unloaded runtime state in /v1/models
 # ---------------------------------------------------------------------------
 
 
 class _HealthyBackendWithModel:
-    """Backend de test : health OK, servit un modèle précis."""
+    """Test backend: health OK, serves one specific model."""
 
     def __init__(self, model_id: str) -> None:
         self._model_id = model_id
@@ -281,7 +281,7 @@ class _HealthyBackendWithModel:
 
 
 class _UnhealthyBackend:
-    """Backend de test : health KO."""
+    """Test backend: health KO."""
 
     def health(self) -> bool:
         return False
@@ -299,7 +299,7 @@ class _UnhealthyBackend:
 
 
 class TestModelStatus:
-    """Vérifie le champ `status` loaded/unloaded dans GET /v1/models."""
+    """Check the loaded/unloaded `status` field in GET /v1/models."""
 
     def test_model_loaded_when_backend_healthy_and_in_available_models(self) -> None:
         model_id = "test-model-gpu"
@@ -334,7 +334,7 @@ class TestModelStatus:
     def test_model_unloaded_when_not_in_available_models(self) -> None:
         model_id = "test-model-gpu"
         registry = _registry_with(_gpu_entry(model_id=model_id))
-        # Backend sain mais sert un modèle différent.
+        # Healthy backend but serving a different model.
         app = create_app(
             registry=registry,
             backends={"gpu": _HealthyBackendWithModel("other-model")},
@@ -352,7 +352,7 @@ class TestModelStatus:
         registry = _registry_with(_gpu_entry(model_id=model_id))
         app = create_app(
             registry=registry,
-            backends={},  # aucun backend câblé
+            backends={},  # no backend wired
             enable_admin=False,
         )
         client = TestClient(app)
@@ -363,7 +363,7 @@ class TestModelStatus:
         assert model["status"] == "unloaded"
 
     def test_status_field_present_in_all_models(self) -> None:
-        """`status` est présent pour toutes les entrées, pas seulement GPU."""
+        """`status` is present for all entries, not only GPU."""
         from jbr_inference.serving.backends.fake import FakeBackend
 
         registry = ModelRegistry.load()
@@ -380,7 +380,7 @@ class TestModelStatus:
             assert model["status"] in ("loaded", "unloaded")
 
     def test_existing_v1_models_contract_unchanged(self) -> None:
-        """Non-régression : `id`, `object`, `owned_by` toujours présents (contrat V1)."""
+        """Regression: `id`, `object`, `owned_by` always present (V1 contract)."""
         from jbr_inference.serving.backends.fake import FakeBackend
 
         registry = ModelRegistry.load()
@@ -402,12 +402,12 @@ class TestModelStatus:
 
 
 # ---------------------------------------------------------------------------
-# Tests : GpuLifecycleManager (subprocess mocké)
+# Tests: GpuLifecycleManager (mocked subprocess)
 # ---------------------------------------------------------------------------
 
 
 class TestGpuLifecycleManager:
-    """Tests du manager de cycle de vie GPU avec subprocess mocké."""
+    """Tests of the GPU lifecycle manager with a mocked subprocess."""
 
     def _make_manager(
         self,
@@ -449,7 +449,7 @@ class TestGpuLifecycleManager:
     def test_activate_missing_model_path_raises_activate_error(self) -> None:
         from jbr_inference.backends.gpu.lifecycle import ActivateError
 
-        # Entrée GPU sans model_path dans endpoint
+        # GPU entry without model_path in endpoint
         entry = ModelEntry(
             model_id="gpu-no-path",
             backend="gpu",
@@ -464,7 +464,7 @@ class TestGpuLifecycleManager:
         assert exc_info.value.code == "model_path_missing"
 
     def test_activate_launches_subprocess(self) -> None:
-        """activate() appelle gpu_server.launch() avec la config dérivée."""
+        """activate() calls gpu_server.launch() with the derived config."""
         registry = _registry_with(_gpu_entry("qwen-test"))
         manager = self._make_manager(registry=registry)
 
@@ -483,7 +483,7 @@ class TestGpuLifecycleManager:
         assert manager.proc is mock_proc
 
     def test_activate_stops_current_before_launching_new(self) -> None:
-        """Discipline VRAM : le serveur courant est arrêté avant d'en lancer un autre."""
+        """VRAM discipline: the current server is stopped before another one is started."""
         registry = _registry_with(
             _gpu_entry("model-a", "models/weights/a.gguf"),
             _gpu_entry("model-b", "models/weights/b.gguf"),
@@ -511,11 +511,11 @@ class TestGpuLifecycleManager:
                 manager.activate("model-b")
                 assert manager.active_model_id == "model-b"
 
-        # proc_a doit avoir été arrêté avant de lancer proc_b
+        # proc_a must have been stopped before proc_b is started
         assert proc_a in stop_calls
 
     def test_stop_current_clears_state(self) -> None:
-        """stop_current() réinitialise l'état interne du manager."""
+        """stop_current() resets the manager's internal state."""
         registry = _registry_with(_gpu_entry())
         manager = self._make_manager(registry=registry)
 
@@ -541,12 +541,12 @@ class TestGpuLifecycleManager:
 
 
 # ---------------------------------------------------------------------------
-# Tests : endpoint POST /admin/models/activate (via TestClient, subprocess mocké)
+# Tests: POST /admin/models/activate endpoint (via TestClient, mocked subprocess)
 # ---------------------------------------------------------------------------
 
 
 class TestActivateEndpoint:
-    """Tests HTTP de POST /admin/models/activate (subprocess mocké)."""
+    """HTTP tests of POST /admin/models/activate (mocked subprocess)."""
 
     def _make_client(self, registry: ModelRegistry | None = None) -> TestClient:
         from jbr_inference.serving.backends.fake import FakeBackend
@@ -557,7 +557,7 @@ class TestActivateEndpoint:
         mock_proc = MagicMock(spec=subprocess.Popen)
         mock_proc.pid = 99
 
-        # On patch launch/stop au niveau du module lifecycle pour tous les tests ici.
+        # launch/stop are patched at the lifecycle module level for all the tests here.
         with patch(
             "jbr_inference.backends.gpu.lifecycle.gpu_server.launch", return_value=mock_proc
         ):
@@ -596,7 +596,7 @@ class TestActivateEndpoint:
         assert resp.json()["error"]["code"] == "origin_not_allowed"
 
     def test_activate_success(self) -> None:
-        """Activation avec launch mocké — subprocess non lancé réellement."""
+        """Activation with a mocked launch — no subprocess is actually started."""
         mock_proc = MagicMock(spec=subprocess.Popen)
         mock_proc.pid = 77
 
@@ -624,12 +624,12 @@ class TestActivateEndpoint:
 
 
 # ---------------------------------------------------------------------------
-# Tests : GpuLifecycleManager.deactivate() (subprocess mocké)
+# Tests: GpuLifecycleManager.deactivate() (mocked subprocess)
 # ---------------------------------------------------------------------------
 
 
 class TestDeactivateManager:
-    """Tests unitaires de GpuLifecycleManager.deactivate() — subprocess mocké."""
+    """Unit tests of GpuLifecycleManager.deactivate() — mocked subprocess."""
 
     def _make_manager(
         self,
@@ -644,7 +644,7 @@ class TestDeactivateManager:
         return GpuLifecycleManager(config=config, registry=registry)
 
     def test_deactivate_unknown_model_raises_activate_error(self) -> None:
-        """model_id inconnu → ActivateError code=model_not_found."""
+        """Unknown model_id → ActivateError code=model_not_found."""
         from jbr_inference.backends.gpu.lifecycle import ActivateError
 
         manager = self._make_manager()
@@ -671,7 +671,7 @@ class TestDeactivateManager:
         assert exc_info.value.code == "not_gpu_backend"
 
     def test_deactivate_loaded_model_stops_process(self) -> None:
-        """Quand un modèle est chargé, deactivate() arrête son subprocess."""
+        """When a model is loaded, deactivate() stops its subprocess."""
         mock_proc = MagicMock(spec=subprocess.Popen)
         mock_proc.pid = 42
 
@@ -698,11 +698,11 @@ class TestDeactivateManager:
         assert manager.active_model_id is None
 
     def test_deactivate_when_nothing_loaded_is_idempotent(self) -> None:
-        """Idempotence : deactivate sans modèle chargé → no-op, pas d'erreur."""
+        """Idempotence: deactivate with no model loaded → no-op, no error."""
         registry = _registry_with(_gpu_entry("test-model-gpu"))
         manager = self._make_manager(registry=registry)
 
-        # Aucun process actif — deactivate ne doit pas lever.
+        # No active process — deactivate must not raise.
         with patch("jbr_inference.backends.gpu.lifecycle.gpu_server.stop") as mock_stop:
             manager.deactivate("test-model-gpu")
             mock_stop.assert_not_called()
@@ -712,12 +712,12 @@ class TestDeactivateManager:
 
 
 # ---------------------------------------------------------------------------
-# Tests : endpoint POST /admin/models/deactivate (via TestClient, subprocess mocké)
+# Tests: POST /admin/models/deactivate endpoint (via TestClient, mocked subprocess)
 # ---------------------------------------------------------------------------
 
 
 class TestDeactivateEndpoint:
-    """Tests HTTP de POST /admin/models/deactivate (subprocess mocké)."""
+    """HTTP tests of POST /admin/models/deactivate (mocked subprocess)."""
 
     def _make_client(
         self,
@@ -738,7 +738,7 @@ class TestDeactivateEndpoint:
         return TestClient(app, raise_server_exceptions=False)
 
     def test_deactivate_unknown_model_returns_404_model_not_found(self) -> None:
-        """model_id inconnu → 404 code=model_not_found."""
+        """Unknown model_id → 404 code=model_not_found."""
         client = self._make_client()
         resp = client.post(
             "/admin/models/deactivate",
@@ -762,14 +762,14 @@ class TestDeactivateEndpoint:
         assert body["error"]["code"] == "not_gpu_backend"
 
     def test_deactivate_no_origin_returns_403(self) -> None:
-        """Sans en-tête Origin → 403 origin_not_allowed (garde fail-closed inchangée)."""
+        """Without an Origin header → 403 origin_not_allowed (fail-closed guard unchanged)."""
         client = self._make_client()
         resp = client.post("/admin/models/deactivate", json={"model_id": "test-model-gpu"})
         assert resp.status_code == 403
         assert resp.json()["error"]["code"] == "origin_not_allowed"
 
     def test_deactivate_loaded_model_returns_200_unloaded(self) -> None:
-        """Modèle chargé → stop mocké, 200 {status:unloaded, model_id:...}."""
+        """Model loaded → mocked stop, 200 {status:unloaded, model_id:...}."""
         mock_proc = MagicMock(spec=subprocess.Popen)
         mock_proc.pid = 77
 
@@ -785,13 +785,13 @@ class TestDeactivateEndpoint:
             "jbr_inference.backends.gpu.lifecycle.gpu_server.launch", return_value=mock_proc
         ):
             with patch("jbr_inference.backends.gpu.lifecycle.gpu_server.stop"):
-                # Active d'abord pour qu'un process soit détenu.
+                # Activate first so that a process is held.
                 client.post(
                     "/admin/models/activate",
                     json={"model_id": "test-model-gpu"},
                     headers={"origin": "http://127.0.0.1:3000"},
                 )
-                # Puis déactive.
+                # Then deactivate.
                 resp = client.post(
                     "/admin/models/deactivate",
                     json={"model_id": "test-model-gpu"},
@@ -803,7 +803,7 @@ class TestDeactivateEndpoint:
         assert body["model_id"] == "test-model-gpu"
 
     def test_deactivate_when_nothing_loaded_returns_200_idempotent(self) -> None:
-        """Idempotence : rien de chargé → 200 {status:unloaded} sans erreur."""
+        """Idempotence: nothing loaded → 200 {status:unloaded} without error."""
         registry = _registry_with(_fake_entry(), _gpu_entry())
         app = create_app(
             registry=registry,
@@ -812,7 +812,7 @@ class TestDeactivateEndpoint:
         )
         client = TestClient(app, raise_server_exceptions=False)
 
-        # Aucun activate préalable — deactivate doit quand même renvoyer 200.
+        # No prior activate — deactivate must still return 200.
         resp = client.post(
             "/admin/models/deactivate",
             json={"model_id": "test-model-gpu"},
@@ -824,7 +824,7 @@ class TestDeactivateEndpoint:
         assert body["model_id"] == "test-model-gpu"
 
     def test_deactivate_not_mounted_without_enable_admin(self) -> None:
-        """Sans opt-in admin, /admin/models/deactivate renvoie 404 (route inexistante)."""
+        """Without admin opt-in, /admin/models/deactivate returns 404 (non-existent route)."""
         client = self._make_client(enable_admin=False)
         resp = client.post(
             "/admin/models/deactivate",
@@ -835,12 +835,12 @@ class TestDeactivateEndpoint:
 
 
 # ---------------------------------------------------------------------------
-# Tests : non-régression contrat V1 (chat + anonymize inchangés)
+# Tests: V1 contract regression (chat + anonymize unchanged)
 # ---------------------------------------------------------------------------
 
 
 class TestV1ContractUnchanged:
-    """Vérifie que le contrat V1 (chat, anonymize) est intact avec la surface de management."""
+    """Check that the V1 contract (chat, anonymize) is intact with the management surface."""
 
     def _client(self) -> TestClient:
         from jbr_inference.serving.backends.fake import FakeBackend
@@ -856,7 +856,7 @@ class TestV1ContractUnchanged:
     def test_chat_completions_unchanged(self) -> None:
         resp = self._client().post(
             "/v1/chat/completions",
-            json={"model": "fake-chat-7b", "messages": [{"role": "user", "content": "bonjour"}]},
+            json={"model": "fake-chat-7b", "messages": [{"role": "user", "content": "hello"}]},
         )
         assert resp.status_code == 200
         body = resp.json()
@@ -864,6 +864,7 @@ class TestV1ContractUnchanged:
         assert body["choices"][0]["message"]["role"] == "assistant"
 
     def test_anonymize_unchanged(self) -> None:
+        # French input: the NER model is French-language.
         resp = self._client().post(
             "/v1/anonymize", json={"model": "fake-anonymizer", "text": "Alice habite a Lyon"}
         )
@@ -872,17 +873,17 @@ class TestV1ContractUnchanged:
 
 
 # ---------------------------------------------------------------------------
-# Test marqué @pytest.mark.gpu (désélectionné en CI)
+# Test marked @pytest.mark.gpu (deselected in CI)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.gpu
 def test_real_switch_between_two_ggufs() -> None:
-    """Test de switch réel entre deux GGUF sur le vrai GPU local.
+    """Real switch test between two GGUF files on the real local GPU.
 
-    Marqué @pytest.mark.gpu — désélectionné en CI (runner sans GPU).
-    Ce test exercice le vrai subprocess llama.cpp-server via le manager.
-    La preuve réelle est dans docs/bench/proofs/switch-<date>.md.
+    Marked @pytest.mark.gpu — deselected in CI (runner without a GPU).
+    This test exercises the real llama.cpp-server subprocess through the manager.
+    The real-hardware proof is in docs/bench/proofs/switch-<date>.md.
     """
     import time
 

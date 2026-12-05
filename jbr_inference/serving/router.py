@@ -1,24 +1,24 @@
-"""Routeur modele->backend (dont le streaming SSE).
+"""Model->backend router (including SSE streaming).
 
-Resout `model` (de la requete) -> entree de registre -> backend, dispatche, et
-traduit toute defaillance en `ServingError` claire (jamais un 500 nu). Le
-routeur ne connait QUE le protocole `Backend` (`jbr_inference/serving/backends/base.py`) —
-jamais un backend concret (GPU/NPU/fake) : ajouter un backend reel ne change
-pas une ligne de ce module.
+Resolves `model` (from the request) -> registry entry -> backend, dispatches, and
+translates any failure into a clear `ServingError` (never a bare 500). The
+router knows ONLY the `Backend` protocol (`jbr_inference/serving/backends/base.py`) —
+never a concrete backend (GPU/NPU/fake): adding a real backend does not change
+a line of this module.
 
-`chat_stream` :
-- Appele ssi `req.stream is True` (chemin SSE).
-- IMPORTANT : `_resolve()` est appele dans `validate_chat()` AVANT la creation
-  du `StreamingResponse` — ainsi les erreurs 404/503 (model non trouve,
-  backend indisponible) se produisent dans le scope de la requete HTTP, avant
-  que le status code 200 ne soit emis. Seules les erreurs mid-stream (apres
-  le premier yield) sont gerees en-flux via des events SSE d'erreur JSON.
-- Retourne un `Iterator[str]` de lignes SSE completes (`data: {...}\\n\\n` +
-  `data: [DONE]\\n\\n`), utilise par `StreamingResponse` dans `app.py`.
-- Erreur mid-stream -> event SSE d'erreur JSON (`data: {"error": ...}`) puis
-  terminaison propre du flux : jamais un flux tronque silencieux, jamais un
-  500 nu apres le debut du flux.
-- `stream:false`/absent -> `chat()` bloquant **strictement inchange** (V1).
+`chat_stream`:
+- Called iff `req.stream is True` (SSE path).
+- IMPORTANT: `_resolve()` is called in `validate_chat()` BEFORE the
+  `StreamingResponse` is created — so the 404/503 errors (model not found,
+  backend unavailable) occur within the scope of the HTTP request, before
+  the 200 status code is emitted. Only mid-stream errors (after
+  the first yield) are handled in-stream via JSON error SSE events.
+- Returns an `Iterator[str]` of complete SSE lines (`data: {...}\\n\\n` +
+  `data: [DONE]\\n\\n`), used by `StreamingResponse` in `app.py`.
+- Mid-stream error -> JSON error SSE event (`data: {"error": ...}`) then
+  clean termination of the stream: never a silently truncated stream, never a
+  bare 500 after the stream has started.
+- `stream:false`/absent -> blocking `chat()`, **strictly unchanged** (V1).
 """
 
 import json
@@ -47,21 +47,21 @@ from jbr_inference.serving.schemas import (
 
 
 class Router:
-    """Resout, dispatche et traduit les erreurs — le seul point qui connait
-    a la fois le registre et les backends cables."""
+    """Resolves, dispatches and translates errors — the only point that knows
+    both the registry and the wired backends."""
 
     def __init__(self, *, registry: ModelRegistry, backends: dict[str, Backend]) -> None:
         self._registry = registry
         self._backends = backends
 
     def list_models(self) -> ModelsListResponse:
-        """`GET /v1/models` — tous les modeles valides du registre.
+        """`GET /v1/models` — all the valid models of the registry.
 
-        Le champ `status` (ecart OpenAI) est calcule pour chaque entree
-        via le protocole `Backend` neutre (health + available_models) — le router
-        n'importe jamais un backend concret (zero couplage preserve). Un modele est
-        `loaded` ssi son backend est cable, `health()==True`, et `model_id` figure
-        dans `backend.available_models()`.
+        The `status` field (OpenAI deviation) is computed for each entry
+        via the neutral `Backend` protocol (health + available_models) — the router
+        never imports a concrete backend (zero coupling preserved). A model is
+        `loaded` iff its backend is wired, `health()==True`, and `model_id` appears
+        in `backend.available_models()`.
         """
         items: list[ModelInfo] = []
         for entry in self._registry.list():
@@ -72,17 +72,17 @@ class Router:
                     if backend.health() and entry.model_id in backend.available_models():
                         status = "loaded"
                 except Exception:
-                    # health()/available_models() ne doit jamais faire remonter une exception
-                    # visible ici — on reste en unloaded si le backend explose.
+                    # health()/available_models() must never let a visible exception
+                    # surface here — we stay unloaded if the backend blows up.
                     status = "unloaded"
             items.append(ModelInfo(id=entry.model_id, owned_by=entry.backend, status=status))
         return ModelsListResponse(data=items)
 
     def chat(self, req: ChatCompletionRequest) -> ChatCompletionResponse:
-        """`POST /v1/chat/completions` — route vers le backend du modele demande.
+        """`POST /v1/chat/completions` — routes to the backend of the requested model.
 
-        Voie bloquante (V1) : appelee ssi `req.stream` est None ou False.
-        Contrat **strictement inchange** — retro-compat garantie.
+        Blocking path (V1): called iff `req.stream` is None or False.
+        Contract **strictly unchanged** — backward compatibility guaranteed.
         """
         entry, backend = self._resolve(req.model, task="chat")
         messages = [m.model_dump() for m in req.messages]
@@ -101,20 +101,20 @@ class Router:
                     finish_reason="stop",
                 )
             ],
-            # Comptage de tokens reel hors perimetre du fake/contrat — les
-            # backends reels (GPU/NPU) rempliront ces champs.
+            # Real token counting is out of scope for the fake/contract — the
+            # real backends (GPU/NPU) will fill these fields.
             usage=Usage(prompt_tokens=0, completion_tokens=0, total_tokens=0),
         )
 
     def validate_chat_stream(self, req: ChatCompletionRequest) -> tuple[ModelEntry, Backend]:
-        """Valide et resout le modele/backend pour le streaming AVANT de creer le generateur.
+        """Validate and resolve the model/backend for streaming BEFORE creating the generator.
 
-        A appeler depuis le handler de route (app.py) AVANT de creer le
-        `StreamingResponse` — ainsi les erreurs 404/503 (modele non trouve,
-        backend indisponible) se produisent dans le scope HTTP et retournent
-        un vrai status code d'erreur (pas 200 avec un event SSE d'erreur).
+        To be called from the route handler (app.py) BEFORE creating the
+        `StreamingResponse` — so the 404/503 errors (model not found,
+        backend unavailable) occur within the HTTP scope and return
+        a real error status code (not 200 with an error SSE event).
 
-        Retourne `(entry, backend)` a passer a `chat_stream_from_resolved()`.
+        Returns `(entry, backend)` to pass to `chat_stream_from_resolved()`.
         """
         return self._resolve(req.model, task="chat")
 
@@ -124,29 +124,29 @@ class Router:
         entry: ModelEntry,
         backend: Backend,
     ) -> Iterator[str]:
-        """`POST /v1/chat/completions` avec `stream:true` — flux SSE.
+        """`POST /v1/chat/completions` with `stream:true` — SSE stream.
 
-        Appele apres `validate_chat_stream()` — `entry` et `backend` sont deja
-        valides. Le `_resolve()` n'est PAS rappele ici car le generateur Python
-        ne s'execute que lors de l'iteration par `StreamingResponse` (apres
-        que le status 200 est parti) — rappeler `_resolve()` ici produirait
-        un 200 + event d'erreur au lieu d'un 503 propre.
+        Called after `validate_chat_stream()` — `entry` and `backend` are already
+        valid. `_resolve()` is NOT called again here because the Python generator
+        only runs when `StreamingResponse` iterates it (after
+        the 200 status has gone out) — calling `_resolve()` again here would produce
+        a 200 + error event instead of a clean 503.
 
-        Yield des lignes SSE completes (`data: {...}\\n\\n` puis `data: [DONE]\\n\\n`).
-        Utilise par `StreamingResponse(media_type="text/event-stream")` dans app.py.
+        Yields complete SSE lines (`data: {...}\\n\\n` then `data: [DONE]\\n\\n`).
+        Used by `StreamingResponse(media_type="text/event-stream")` in app.py.
 
-        Forme de chaque event :
+        Shape of each event:
           data: <JSON chat.completion.chunk>\\n\\n
-        Terminaison :
+        Termination:
           data: [DONE]\\n\\n
 
-        Erreur mid-stream (BackendUnavailableError apres le debut du flux) :
+        Mid-stream error (BackendUnavailableError after the stream has started):
           data: {"error": {"message": ..., "type": "service_unavailable_error",
                             "code": "backend_unavailable"}}\\n\\n
-          (puis arret du generateur — pas de [DONE] apres une erreur)
+          (then the generator stops — no [DONE] after an error)
 
-        Un backend qui ne supporte pas generate_stream (NotImplementedError) est
-        traite comme une indisponibilite (503-equivalent dans le flux).
+        A backend that does not support generate_stream (NotImplementedError) is
+        treated as unavailable (503-equivalent in the stream).
         """
         messages = [m.model_dump() for m in req.messages]
         completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
@@ -167,13 +167,13 @@ class Router:
             )
             return f"data: {chunk.model_dump_json()}\n\n"
 
-        # Chunk d'ouverture : role=assistant, content="" (forme OpenAI).
+        # Opening chunk: role=assistant, content="" (OpenAI shape).
         yield _make_chunk(ChatCompletionChunkDelta(role="assistant", content=""))
 
         try:
             gen = backend.generate_stream(model=entry.model_id, messages=messages)
         except NotImplementedError:
-            # Backend sans support streaming : event d'erreur + arret.
+            # Backend without streaming support: error event + stop.
             yield (
                 f'data: {{"error": {{"message": "Backend {entry.backend!r} does not support '
                 f'streaming.", "type": "service_unavailable_error", '
@@ -188,12 +188,12 @@ class Router:
             )
             return
 
-        # Relay des chunks de contenu.
+        # Relay the content chunks.
         try:
             for content_chunk in gen:
                 yield _make_chunk(ChatCompletionChunkDelta(content=content_chunk))
         except BackendUnavailableError as exc:
-            # Panne reseau mid-stream : event d'erreur JSON, pas de [DONE].
+            # Network failure mid-stream: JSON error event, no [DONE].
             yield (
                 f'data: {{"error": {{"message": {json.dumps(str(exc))}, '
                 f'"type": "service_unavailable_error", '
@@ -201,12 +201,12 @@ class Router:
             )
             return
 
-        # Chunk final : finish_reason="stop", delta vide.
+        # Final chunk: finish_reason="stop", empty delta.
         yield _make_chunk(ChatCompletionChunkDelta(content=""), finish_reason="stop")
         yield "data: [DONE]\n\n"
 
     def anonymize(self, req: AnonymizeRequest) -> AnonymizeResponse:
-        """`POST /v1/anonymize` — route vers le backend du modele demande."""
+        """`POST /v1/anonymize` — routes to the backend of the requested model."""
         entry, backend = self._resolve(req.model, task="anonymize")
         try:
             result = backend.run(model=entry.model_id, task="anonymize", payload={"text": req.text})

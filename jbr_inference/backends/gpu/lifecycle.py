@@ -1,19 +1,19 @@
-"""Manager de cycle de vie GPU — switch stop→start d'un seul LLM.
+"""GPU lifecycle manager: stop→start switch of a single LLM.
 
-Contrainte matérielle : 12 Go VRAM ⇒ UN SEUL LLM chargé à la fois. Ce module
-est le point unique qui possède le `subprocess.Popen` courant du llama.cpp-server
-et le `model_id` actif.
+Hardware constraint: 12 GB of VRAM ⇒ ONE LLM loaded at a time. This module
+is the single point that owns the current llama.cpp-server `subprocess.Popen`
+and the active `model_id`.
 
-`activate(model_id)` résout le `model_path` depuis le registre (champ
-`endpoint.model_path` de l'entrée GPU), arrête le serveur courant (s'il tourne)
-via `jbr_inference.backends.gpu.server.stop()`, puis lance le nouveau via `server.launch()` —
-en réutilisant `_cuda_ld_library_path` + `build_launch_command` sans les réécrire.
+`activate(model_id)` resolves the `model_path` from the registry (the
+`endpoint.model_path` field of the GPU entry), stops the current server (if it is running)
+via `jbr_inference.backends.gpu.server.stop()`, then starts the new one via `server.launch()`,
+reusing `_cuda_ld_library_path` + `build_launch_command` without rewriting them.
 
-Discipline PID stricte : n'agit QUE sur le `Popen` qu'il détient. Jamais de
-`pkill`/`pgrep` par nom — un autre service local peut tourner sur la machine et ne doit jamais
-être tué par inadvertance.
+Strict PID discipline: acts ONLY on the `Popen` it holds. Never `pkill`/`pgrep`
+by name: another local service may be running on the machine and must never
+be killed by accident.
 
-Usage typique (depuis `jbr_inference/serving/admin.py`) :
+Typical usage (from `jbr_inference/serving/admin.py`):
 
     from jbr_inference.backends.gpu.lifecycle import GpuLifecycleManager
     manager = GpuLifecycleManager(config=config, registry=registry)
@@ -35,10 +35,10 @@ logger = logging.getLogger(__name__)
 
 
 class GpuLifecycleManager:
-    """Possède le subprocess llama.cpp-server courant et le model_id actif.
+    """Owns the current llama.cpp-server subprocess and the active model_id.
 
-    Thread-safe via un verrou interne (un seul activate à la fois — la VRAM
-    ne permet pas deux chargements simultanés).
+    Thread-safe via an internal lock (only one activate at a time: the VRAM
+    does not allow two simultaneous loads).
     """
 
     def __init__(
@@ -55,48 +55,48 @@ class GpuLifecycleManager:
 
     @property
     def active_model_id(self) -> str | None:
-        """Identifiant du modèle actuellement chargé (None si aucun serveur actif)."""
+        """Identifier of the model currently loaded (None if no server is active)."""
         return self._active_model_id
 
     @property
     def proc(self) -> subprocess.Popen[bytes] | None:
-        """Subprocess Popen courant (None si aucun serveur actif)."""
+        """Current Popen subprocess (None if no server is active)."""
         return self._proc
 
     def activate(self, model_id: str) -> None:
-        """Stop→start : charge `model_id`, déchargeant tout LLM précédent.
+        """Stop→start: load `model_id`, unloading any previous LLM.
 
-        Résout `model_path` depuis le champ `endpoint.model_path` du registre.
-        Lève `ActivateError` si `model_id` est inconnu, n'est pas un backend gpu,
-        ou si `endpoint.model_path` est absent de son entrée registre.
+        Resolves `model_path` from the registry's `endpoint.model_path` field.
+        Raises `ActivateError` if `model_id` is unknown, is not a gpu backend,
+        or if `endpoint.model_path` is missing from its registry entry.
 
-        Discipline PID stricte : seul le `Popen` interne est arrêté — jamais un
-        `pkill` par nom.
+        Strict PID discipline: only the internal `Popen` is stopped; never a
+        `pkill` by name.
         """
         with self._lock:
             entry = self._registry.get(model_id)
             if entry is None:
                 raise ActivateError(
-                    f"model_id {model_id!r} inconnu du registre.",
+                    f"model_id {model_id!r} is not in the registry.",
                     code="model_not_found",
                 )
             if entry.backend != "gpu":
                 raise ActivateError(
-                    f"model_id {model_id!r} n'est pas un backend gpu (backend={entry.backend!r}).",
+                    f"model_id {model_id!r} is not a gpu backend (backend={entry.backend!r}).",
                     code="not_gpu_backend",
                 )
             model_path_raw: str = entry.endpoint.get("model_path", "")
             if not model_path_raw:
                 raise ActivateError(
-                    f"model_id {model_id!r} : champ endpoint.model_path absent ou vide "
-                    f"dans registry.toml. Impossible d'activer via switch.",
+                    f"model_id {model_id!r}: endpoint.model_path field missing or empty "
+                    f"in registry.toml. Cannot activate via switch.",
                     code="model_path_missing",
                 )
 
-            # Stop le serveur courant avant tout nouveau lancement (un seul LLM en VRAM).
+            # Stop the current server before any new launch (a single LLM in VRAM).
             if self._proc is not None:
                 logger.info(
-                    "lifecycle/gpu: arrêt du serveur courant (model_id=%r, pid=%d)",
+                    "lifecycle/gpu: stopping the current server (model_id=%r, pid=%d)",
                     self._active_model_id,
                     self._proc.pid,
                 )
@@ -104,13 +104,13 @@ class GpuLifecycleManager:
                 self._proc = None
                 self._active_model_id = None
 
-            # Construit une config dérivée avec le model_path résolu et le model_alias
-            # correspondant au model_id demandé.
+            # Build a derived config with the resolved model_path and the model_alias
+            # matching the requested model_id.
             model_path = _resolve_model_path(model_path_raw)
             derived_config = _derive_config(self._config, model_id=model_id, model_path=model_path)
 
             logger.info(
-                "lifecycle/gpu: lancement du serveur (model_id=%r, model_path=%r)",
+                "lifecycle/gpu: launching the server (model_id=%r, model_path=%r)",
                 model_id,
                 model_path,
             )
@@ -118,40 +118,40 @@ class GpuLifecycleManager:
             self._proc = proc
             self._active_model_id = model_id
             logger.info(
-                "lifecycle/gpu: serveur lancé (model_id=%r, pid=%d)",
+                "lifecycle/gpu: server launched (model_id=%r, pid=%d)",
                 model_id,
                 proc.pid,
             )
 
     def deactivate(self, model_id: str) -> None:
-        """Décharge le modèle GPU et libère la VRAM, sans en charger un autre.
+        """Unload the GPU model and free the VRAM, without loading another one.
 
-        Valide `model_id` contre le registre (lève `ActivateError` si inconnu ou
-        backend≠gpu), puis arrête le subprocess courant s'il tourne.
+        Validates `model_id` against the registry (raises `ActivateError` if unknown or
+        backend≠gpu), then stops the current subprocess if it is running.
 
-        Idempotente : si aucun modèle n'est chargé (ou si un modèle différent est
-        chargé mais que `model_id` est valide), l'arrêt est quand même effectué —
-        on ne lève jamais d'erreur quand il n'y a rien à décharger.
+        Idempotent: if no model is loaded (or if a different model is
+        loaded but `model_id` is valid), the stop is still performed;
+        no error is ever raised when there is nothing to unload.
 
-        Discipline PID stricte : seul le `Popen` interne est arrêté — jamais un
-        `pkill` par nom.
+        Strict PID discipline: only the internal `Popen` is stopped; never a
+        `pkill` by name.
         """
         with self._lock:
             entry = self._registry.get(model_id)
             if entry is None:
                 raise ActivateError(
-                    f"model_id {model_id!r} inconnu du registre.",
+                    f"model_id {model_id!r} is not in the registry.",
                     code="model_not_found",
                 )
             if entry.backend != "gpu":
                 raise ActivateError(
-                    f"model_id {model_id!r} n'est pas un backend gpu (backend={entry.backend!r}).",
+                    f"model_id {model_id!r} is not a gpu backend (backend={entry.backend!r}).",
                     code="not_gpu_backend",
                 )
-            # Idempotent : on arrête le process détenu, s'il existe.
+            # Idempotent: stop the owned process, if there is one.
             if self._proc is not None:
                 logger.info(
-                    "lifecycle/gpu: déactivation (model_id=%r, pid=%d)",
+                    "lifecycle/gpu: deactivation (model_id=%r, pid=%d)",
                     self._active_model_id,
                     self._proc.pid,
                 )
@@ -160,16 +160,16 @@ class GpuLifecycleManager:
                 self._active_model_id = None
             else:
                 logger.info(
-                    "lifecycle/gpu: deactivate — aucun serveur actif (model_id=%r), no-op.",
+                    "lifecycle/gpu: deactivate: no active server (model_id=%r), no-op.",
                     model_id,
                 )
 
     def stop_current(self) -> None:
-        """Arrête le serveur courant s'il tourne (PID strict, jamais pkill)."""
+        """Stop the current server if it is running (strict PID, never pkill)."""
         with self._lock:
             if self._proc is not None:
                 logger.info(
-                    "lifecycle/gpu: arrêt explicite (model_id=%r, pid=%d)",
+                    "lifecycle/gpu: explicit stop (model_id=%r, pid=%d)",
                     self._active_model_id,
                     self._proc.pid,
                 )
@@ -179,8 +179,8 @@ class GpuLifecycleManager:
 
 
 class ActivateError(Exception):
-    """Erreur sémantique de l'activation (modèle inconnu, backend non-gpu,
-    model_path manquant). Portée par le router admin pour construire un 404 typé."""
+    """Semantic activation error (unknown model, non-gpu backend,
+    missing model_path). Carried by the admin router to build a typed 404."""
 
     def __init__(self, message: str, *, code: str) -> None:
         super().__init__(message)
@@ -188,17 +188,17 @@ class ActivateError(Exception):
 
 
 # ---------------------------------------------------------------------------
-# Helpers privés
+# Private helpers
 # ---------------------------------------------------------------------------
 
 
 def _resolve_model_path(raw: str) -> str:
-    """Résout le chemin du modèle en absolu si nécessaire.
+    """Resolve the model path to an absolute one if necessary.
 
-    `model_path` est stocké dans registry.toml comme chemin relatif à la racine du
-    repo (ex. "models/weights/Qwen2.5-7B-Instruct-Q4_K_M.gguf"). On le résout en
-    absolu à partir du répertoire courant au moment de l'appel — le serving est
-    normalement lancé depuis la racine du repo.
+    `model_path` is stored in registry.toml as a path relative to the repo
+    root (e.g. "models/weights/Qwen2.5-7B-Instruct-Q4_K_M.gguf"). It is resolved to
+    absolute from the current directory at call time; serving is
+    normally started from the repo root.
     """
     p = Path(raw)
     if not p.is_absolute():
@@ -212,10 +212,10 @@ def _derive_config(
     model_id: str,
     model_path: str,
 ) -> GpuBackendConfig:
-    """Construit une config dérivée avec model_id et model_path substitués.
+    """Build a derived config with model_id and model_path substituted.
 
-    Tous les autres champs (host, port, n_gpu_layers, n_ctx, python_bin, …)
-    sont hérités du `base` résolu depuis les variables d'env.
+    All the other fields (host, port, n_gpu_layers, n_ctx, python_bin, …)
+    are inherited from the `base` resolved from the env variables.
     """
     return GpuBackendConfig(
         model_id=model_id,

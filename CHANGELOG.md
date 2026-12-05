@@ -4,6 +4,31 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-05
+
+### Changed
+
+- All published text is now in English: code comments, docstrings, documentation, tests and the bench report
+  generator. Behaviour, option names and public identifiers are unchanged.
+- The `message` of HTTP error responses and the log messages are now in English. This is visible to a client that
+  compares the text; the error `code` values are unchanged. For example, the admin `Origin` guard now answers
+  `"Access denied: the Origin header is missing or non-loopback (fail-closed)."`, and a started download answers
+  `"Download started for …"`.
+- The `--help` texts of `jbr_inference/backends/npu/convert_model.py` and `jbr_inference/bench/runner.py` are in
+  English.
+- The labels of the generated bench report are in English ("Methodology", "Comparative results", "Captured raw
+  outputs", table headers, "Request" / "Response" / "Error" lines, per-request latency and quality labels).
+- The descriptive notes of `jbr_inference/models/registry.toml` are in English, and so are the `quant_policy` and
+  `note` texts the management API writes into the registry for a downloaded model.
+- Version of the package and of the served application is now `0.1.2`.
+
+### Documentation
+
+- The bench proofs under `docs/bench/proofs/` and the bench report `docs/bench/results/2026-07-21.md` are
+  translated; the outputs they record are reproduced as captured, and the JSON results are unchanged.
+- French inputs are kept verbatim where they are data rather than prose: the bench samples and the NER test
+  inputs, because the NER model is French-language.
+
 ## [0.1.1] - 2026-12-04
 
 ### Changed

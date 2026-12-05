@@ -1,33 +1,33 @@
-# Spike — Environnement NPU : driver / OpenVINO / couture localhost WSL↔Windows
+# Spike — NPU environment: driver / OpenVINO / WSL↔Windows localhost seam
 
-Date : 2026-07-21. Spike borné (étude de faisabilité, pas de code de production).
+Date: 2026-07-21. Bounded spike (feasibility study, no production code).
 
 ## Verdict
 
-**GO NPU.** Les 3 critères du spike sont vérifiés par des faits capturés ci-dessous :
+**GO NPU.** The spike's 3 criteria are verified by the facts captured below:
 
-1. `"NPU"` énuméré par OpenVINO côté Windows natif — **OK**.
-2. Inférence réelle, shape statique `seq_len=128`, exécutée sur le device `NPU` (pas un repli CPU
-   silencieux) — **OK**.
-3. Service HTTP Windows natif joignable depuis WSL — **OK**, via un mécanisme précis (IP de
-   passerelle par défaut + bind `0.0.0.0`, **pas** `localhost`/`127.0.0.1`) documenté en détail
-   ci-dessous.
+1. `"NPU"` enumerated by OpenVINO on native Windows — **OK**.
+2. Real inference, static shape `seq_len=128`, run on the `NPU` device (not a silent CPU
+   fallback) — **OK**.
+3. Native Windows HTTP service reachable from WSL — **OK**, through a specific mechanism (default
+   gateway IP + `0.0.0.0` bind, **not** `localhost`/`127.0.0.1`) documented at length
+   below.
 
-**Device retenu pour le backend : `NPU`** (`Intel(R) AI Boost`). Le repli `CPU` (même contrat,
-`device="CPU"` en config) reste documenté en fin de rapport comme filet, non activé.
+**Device chosen for the backend: `NPU`** (`Intel(R) AI Boost`). The `CPU` fallback (same contract,
+`device="CPU"` in config) remains documented at the end of the report as a safety net, not activated.
 
-## 1. Driver NPU (Windows natif)
+## 1. NPU driver (native Windows)
 
 ```
 $ powershell.exe -Command "Get-PnpDevice -PresentOnly | Where-Object {$_.FriendlyName -match 'NPU|AI Boost'} | Format-List FriendlyName,Status,DriverVersion,InstanceId"
 
 FriendlyName : Intel(R) AI Boost
 Status       : OK
-InstanceId   : PCI\VEN_8086&DEV_AD1D&…   (identifiant d’instance omis)
+InstanceId   : PCI\VEN_8086&DEV_AD1D&…   (instance identifier omitted)
 ```
 
-Le champ `DriverVersion` de `Get-PnpDevice` n'est pas peuplé pour ce périphérique ; version
-obtenue via `Get-PnpDeviceProperty` :
+The `DriverVersion` field of `Get-PnpDevice` is not populated for this device; version
+obtained via `Get-PnpDeviceProperty`:
 
 ```
 $ powershell.exe -Command "Get-PnpDevice -PresentOnly | Where-Object {$_.FriendlyName -match 'AI Boost'} | Get-PnpDeviceProperty -KeyName 'DEVPKEY_Device_DriverVersion','DEVPKEY_Device_DriverDate' | Select-Object KeyName,Data"
@@ -36,21 +36,21 @@ DEVPKEY_Device_DriverVersion  32.0.100.4239
 DEVPKEY_Device_DriverDate     05/08/2025 02:00:00
 ```
 
-- **Driver NPU** : `32.0.100.4239` (2025-05-08), statut `OK`.
-- **Windows** : build `10.0.26200.8875` (`[System.Environment]::OSVersion.Version` →
-  `10.0.26200.0`). `Get-ComputerInfo -Property WindowsProductName` renvoie `"Windows 10 Pro"` —
-  incohérence connue du champ registre historique sur les builds Windows 11 récentes (le build
-  26200 correspond à une branche Windows 11), sans impact sur le spike.
+- **NPU driver**: `32.0.100.4239` (2025-05-08), status `OK`.
+- **Windows**: build `10.0.26200.8875` (`[System.Environment]::OSVersion.Version` →
+  `10.0.26200.0`). `Get-ComputerInfo -Property WindowsProductName` returns `"Windows 10 Pro"` —
+  a known inconsistency of the legacy registry field on recent Windows 11 builds (build
+  26200 belongs to a Windows 11 branch), with no impact on the spike.
 
-## 2. OpenVINO côté Windows natif
+## 2. OpenVINO on native Windows
 
-**Python Windows** : Python 3.13 (lanceur `py -3.13`) déjà présent (`python 3.13.3`), aucune installation
-nécessaire (`winget` non sollicité — pas de prérequis d'élévation UAC rencontré). `py -0p` liste
-aussi Python 3.14 (non utilisé, wheel OpenVINO ciblée `cp313`).
+**Windows Python**: Python 3.13 (`py -3.13` launcher) already present (`python 3.13.3`), no installation
+needed (`winget` not used — no UAC elevation prerequisite encountered). `py -0p` also
+lists Python 3.14 (not used, OpenVINO wheel targeted at `cp313`).
 
-**Venv utilisateur** (jamais d'install machine/admin), sous `<WIN_HOME>/jbr-npu-spike/.venv`
-(`%USERPROFILE%\jbr-npu-spike\.venv` côté Windows ; `<WIN_HOME>` = ce répertoire personnel vu
-depuis WSL, trouvé via `cmd.exe /c "echo %USERPROFILE%"`) :
+**User venv** (never a machine/admin install), under `<WIN_HOME>/jbr-npu-spike/.venv`
+(`%USERPROFILE%\jbr-npu-spike\.venv` on the Windows side; `<WIN_HOME>` = this home directory seen
+from WSL, found via `cmd.exe /c "echo %USERPROFILE%"`):
 
 ```
 $ powershell.exe -Command "py -3.13 -m venv %USERPROFILE%\jbr-npu-spike\.venv"
@@ -59,10 +59,10 @@ $ powershell.exe -Command "%USERPROFILE%\jbr-npu-spike\.venv\Scripts\python.exe 
 Successfully installed numpy-2.4.6 openvino-2026.2.1 openvino-telemetry-2025.2.0 pip-26.1.2
 ```
 
-- **OpenVINO** : `2026.2.1` (`ov.get_version()` → `2026.2.1-21919-ede283a88e3-releases/2026/2`).
-- Wheel `cp313-win_amd64` disponible directement sur PyPI, aucun repli de version Python requis.
+- **OpenVINO**: `2026.2.1` (`ov.get_version()` → `2026.2.1-21919-ede283a88e3-releases/2026/2`).
+- `cp313-win_amd64` wheel available directly on PyPI, no Python version fallback required.
 
-**`available_devices`** :
+**`available_devices`**:
 
 ```
 $ powershell.exe -Command "...python.exe -c \"import openvino as ov; core = ov.Core(); print(core.available_devices); ...\""
@@ -74,15 +74,15 @@ GPU.1 -> NVIDIA GeForce RTX 3060 (dGPU)
 NPU   -> Intel(R) AI Boost
 ```
 
-`"NPU"` est bien énumérée, nom complet cohérent avec le device physique confirmé en §1.
+`"NPU"` is indeed enumerated, its full name consistent with the physical device confirmed in §1.
 
-## 3. Inférence NPU réelle, shape statique `seq_len=128`
+## 3. Real NPU inference, static shape `seq_len=128`
 
-Script jetable (retiré en 0.1.1, il reste lisible dans le tag `v0.1.0`) : `spike_probe_static_seqlen128.py`. Il construisait un petit graphe
-en mémoire (paramètre `f32[1,128]` → `MatMul` poids constants `[128,32]` → `Add` biais → `Softmax`),
-compilé **directement** avec `core.compile_model(model, "NPU")` (device explicite, pas `"AUTO"` —
-OpenVINO ne peut pas rediriger silencieusement vers CPU sur un nom de device explicite : soit `NPU`
-compile et exécute, soit l'appel lève une exception).
+Throwaway script (removed in 0.1.1, still readable in the `v0.1.0` tag): `spike_probe_static_seqlen128.py`. It built a small in-memory
+graph (`f32[1,128]` parameter → `MatMul` with constant `[128,32]` weights → `Add` bias → `Softmax`),
+compiled **directly** with `core.compile_model(model, "NPU")` (explicit device, not `"AUTO"` —
+OpenVINO cannot silently redirect to CPU on an explicit device name: either `NPU`
+compiles and runs, or the call raises an exception).
 
 ```
 $ powershell.exe -Command "...python.exe %USERPROFILE%\jbr-npu-spike\probe_npu.py"
@@ -100,13 +100,13 @@ OK: NPU a bien execute l'inference (pas un repli silencieux).
 EXIT CODE: 0
 ```
 
-Compilation et inférence réussies sur le device `NPU`, sortie `softmax` cohérente (somme ≈ 1.0,
-tolérance flottante `1e-3` respectée dans le script). Shape d'entrée strictement statique
-`[1, 128]` — aucun repli CPU implicite possible vu le device explicite demandé.
+Compilation and inference succeeded on the `NPU` device, `softmax` output consistent (sum ≈ 1.0,
+`1e-3` float tolerance met in the script). Strictly static input shape
+`[1, 128]` — no implicit CPU fallback possible given the explicit device requested.
 
-## 4. Couture localhost Windows ↔ WSL
+## 4. Windows ↔ WSL localhost seam
 
-**Environnement réseau WSL constaté** :
+**WSL network environment observed**:
 
 ```
 $ cat /etc/wsl.conf
@@ -115,7 +115,7 @@ systemd=true
 [user]
 default=<USER>
 
-$ powershell.exe -Command "Test-Path $env:USERPROFILE\.wslconfig"  → False (pas de .wslconfig)
+$ powershell.exe -Command "Test-Path $env:USERPROFILE\.wslconfig"  → False (no .wslconfig)
 $ powershell.exe -Command "wsl --version"
 Version WSL : 2.6.3.0 · noyau 6.6.87.2-1 · Windows 10.0.26200.8875
 
@@ -123,92 +123,92 @@ $ ip route show default
 default via 192.0.2.1 dev eth0 proto kernel
 ```
 
-Pas de `networkingMode=mirrored` configuré (aucun `.wslconfig`) ⇒ **WSL2 tourne en mode NAT
-classique**. Confirmation empirique (serveur HTTP Windows natif `python -m http.server`, contenu
-marqueur `npu-spike-http-ok`) :
+No `networkingMode=mirrored` configured (no `.wslconfig`) ⇒ **WSL2 runs in classic
+NAT mode**. Empirical confirmation (native Windows HTTP server `python -m http.server`, marker
+content `npu-spike-http-ok`):
 
-| Cible testée depuis WSL                              | Résultat                          |
+| Target tested from WSL                              | Result                          |
 |-------------------------------------------------------|------------------------------------|
-| `curl http://localhost:18090/probe.txt`               | **échec** — `Couldn't connect` (7) |
-| `curl http://127.0.0.1:18090/probe.txt`                | **échec** — `Couldn't connect` (7) |
-| `curl http://192.0.2.1:18090/probe.txt` (bind `0.0.0.0` côté Windows) | **OK — HTTP 200**, corps `npu-spike-http-ok` |
-| `curl http://192.0.2.1:18091/probe.txt` (bind `127.0.0.1` côté Windows) | **échec** — timeout (28) |
+| `curl http://localhost:18090/probe.txt`               | **failure** — `Couldn't connect` (7) |
+| `curl http://127.0.0.1:18090/probe.txt`                | **failure** — `Couldn't connect` (7) |
+| `curl http://192.0.2.1:18090/probe.txt` (`0.0.0.0` bind on the Windows side) | **OK — HTTP 200**, body `npu-spike-http-ok` |
+| `curl http://192.0.2.1:18091/probe.txt` (`127.0.0.1` bind on the Windows side) | **failure** — timeout (28) |
 
-`192.0.2.1` = IP de la passerelle par défaut WSL, extraite dynamiquement de
-`ip route show default | awk '{print $3}'` — **ne pas la coder en dur**, elle est réattribuée par
-DHCP interne WSL et peut changer entre redémarrages/reboots. Vérification annexe : le nameserver de
-`/etc/resolv.conf` (`192.0.2.254`) n'est **pas** égal à l'IP de la passerelle sur cette
-installation WSL — ne pas utiliser `resolv.conf` comme raccourci pour trouver l'IP hôte, seule
-`ip route show default` est fiable ici.
+`192.0.2.1` = IP of the WSL default gateway, extracted dynamically from
+`ip route show default | awk '{print $3}'` — **do not hard-code it**, it is reassigned by
+WSL's internal DHCP and may change between restarts/reboots. Side check: the nameserver in
+`/etc/resolv.conf` (`192.0.2.254`) is **not** equal to the gateway IP on this
+WSL installation — do not use `resolv.conf` as a shortcut to find the host IP, only
+`ip route show default` is reliable here.
 
-**Mécanisme retenu** :
-- Le service NPU Windows **doit binder `0.0.0.0`** (toutes interfaces), pas `127.0.0.1` — un bind
-  loopback strict est **injoignable** depuis WSL en mode NAT (prouvé ci-dessus), quelle que soit
-  l'IP utilisée côté WSL.
-- Le client WSL (couche `jbr_inference/serving/`) doit résoudre l'IP hôte **dynamiquement** au démarrage via
-  `ip route show default` (ou équivalent programmatique — `python -c "import subprocess; ..."` ou
-  lecture de `/proc/net/route`), **jamais** `localhost`/`127.0.0.1` ni une IP codée en dur.
-- Alternative non retenue ici : activer le **mode réseau `mirrored`** (`.wslconfig` +
-  `networkingMode=mirrored`, puis `wsl --shutdown`) unifierait l'espace réseau et permettrait un
-  vrai bind loopback `127.0.0.1` joignable depuis WSL — **non testé dans ce spike** : nécessite un
-  redémarrage complet de WSL (disruptif pour les sessions WSL ouvertes), et sort du périmètre borné. À
-  évaluer en durcissement ultérieur si l'exposition `0.0.0.0` pose souci (cf. note sécu ci-dessous).
+**Mechanism chosen**:
+- The Windows NPU service **must bind `0.0.0.0`** (all interfaces), not `127.0.0.1` — a strict
+  loopback bind is **unreachable** from WSL in NAT mode (proven above), whatever
+  IP is used on the WSL side.
+- The WSL client (`jbr_inference/serving/` layer) must resolve the host IP **dynamically** at start-up via
+  `ip route show default` (or a programmatic equivalent — `python -c "import subprocess; ..."` or
+  reading `/proc/net/route`), **never** `localhost`/`127.0.0.1` nor a hard-coded IP.
+- Alternative not chosen here: enabling the **`mirrored` network mode** (`.wslconfig` +
+  `networkingMode=mirrored`, then `wsl --shutdown`) would unify the network space and allow a
+  true loopback bind on `127.0.0.1` reachable from WSL — **not tested in this spike**: it requires a
+  full WSL restart (disruptive for open WSL terminals), and is outside the bounded scope. To be
+  evaluated as later hardening if the `0.0.0.0` exposure is a concern (see the security note below).
 
-**Note sécurité (implication du bind `0.0.0.0`)** : binder sur `0.0.0.0` rend le service joignable
-non seulement depuis WSL mais depuis **toute interface réseau de la machine** (LAN inclus), sauf
-restriction explicite. Constaté : une règle de pare-feu Windows entrante `Python` (`Allow`,
-profils `Private, Public`) préexistait déjà sur la machine et n'a pas nécessité de nouvelle
-autorisation interactive pendant ce spike — **sur une machine fraîche, un premier lancement peut
-déclencher une invite pare-feu Windows** ("Autoriser l'application à communiquer…") à accepter
-manuellement (pas d'élévation admin requise pour l'invite standard, mais interaction utilisateur
-nécessaire). **Recommandation** : restreindre la règle de pare-feu au sous-réseau WSL
-(plage observée ici, à re-vérifier car réattribuée par WSL) plutôt
-que de laisser la règle ouverte à `Private, Public` sans filtre de source — ou basculer sur le mode
-`mirrored` (ci-dessus) qui permettrait un bind loopback strict.
+**Security note (implication of the `0.0.0.0` bind)**: binding to `0.0.0.0` makes the service reachable
+not only from WSL but from **every network interface of the machine** (LAN included), unless
+explicitly restricted. Observed: an inbound Windows network-access rule `Python` (`Allow`,
+profiles `Private, Public`) already existed on the machine and did not require a new
+interactive authorisation during this spike — **on a fresh machine, a first launch may
+trigger a Windows network-access prompt** ("Allow the application to communicate…") to be accepted
+manually (no admin elevation required for the standard prompt, but user interaction is
+needed). **Recommendation**: restrict the network-access rule to the WSL subnet
+(range observed here, to be re-checked since WSL reassigns it) rather
+than leaving the rule open to `Private, Public` with no source filter — or switch to the `mirrored`
+mode (above), which would allow a strict loopback bind.
 
-## 5. Portabilité Linux (analyse)
+## 5. Linux portability (analysis)
 
-Le code exercé dans ce spike (`openvino.Core()`, `core.available_devices`,
-`core.compile_model(model, "NPU")`, `infer_request.infer(...)`) est l'API Python **standard**
-d'OpenVINO, identique sur Windows et Linux — **aucun appel Windows-only** dans le script de sonde.
-Le plugin NPU d'OpenVINO sur Linux s'appuie sur le driver noyau `intel_vpu` (upstream depuis les
-noyaux récents ; paquet `intel-driver-compiler-npu` côté Linux) et expose le même nom de device
-`"NPU"` dans `available_devices` d'après la documentation Intel — **non vérifié empiriquement ici**
-(pas de matériel/noyau Linux avec `intel_vpu` disponible dans l'environnement WSL : le NPU n'est pas
-exposé à WSL2 — aucun `/dev/accel*`). C'est une limite assumée du
-spike, pas un point tranché par des faits : la portabilité Linux repose sur la doc Intel + le fait
-que l'API Python appelée est générique, mais reste à **confirmer empiriquement** le jour où le
-backend tourne réellement sur Linux natif (hors périmètre de ce chantier).
+The code exercised in this spike (`openvino.Core()`, `core.available_devices`,
+`core.compile_model(model, "NPU")`, `infer_request.infer(...)`) is OpenVINO's **standard** Python
+API, identical on Windows and Linux — **no Windows-only call** in the probe script.
+OpenVINO's NPU plugin on Linux relies on the `intel_vpu` kernel driver (upstream since recent
+kernels; `intel-driver-compiler-npu` package on the Linux side) and exposes the same device name
+`"NPU"` in `available_devices` according to Intel's documentation — **not verified empirically here**
+(no Linux hardware/kernel with `intel_vpu` available in the WSL environment: the NPU is not
+exposed to WSL2 — no `/dev/accel*`). This is an accepted limitation of the
+spike, not a point settled by facts: Linux portability rests on Intel's docs + the fact
+that the Python API called is generic, but remains to be **confirmed empirically** the day the
+backend actually runs on native Linux (outside the scope of this work).
 
-Le mécanisme de couture localhost (§4) est lui aussi portable **par construction** : IPC = HTTP sur
-`pathlib`/config, adressage par IP+port résolus dynamiquement — rien de spécifique à
-Windows-en-tant-que-tel dans la couche `jbr_inference/serving/`. Seule la manière de *lancer* le service NPU
-diffère par OS (aujourd'hui : `powershell.exe`/`Start-Process` côté Windows ; demain sur Linux :
-`systemd`/process manager classique) — ce sont des détails de runbook/outillage, pas de code métier.
+The localhost seam mechanism (§4) is also portable **by construction**: IPC = HTTP over
+`pathlib`/config, addressing by IP+port resolved dynamically — nothing specific to
+Windows-as-such in the `jbr_inference/serving/` layer. Only the way of *launching* the NPU service
+differs by OS (today: `powershell.exe`/`Start-Process` on the Windows side; tomorrow on Linux:
+`systemd`/a classic process manager) — these are runbook/tooling details, not business code.
 
-## 6. Repli CPU (documenté, non activé)
+## 6. CPU fallback (documented, not activated)
 
-Si un des 3 critères avait échoué, le repli documenté est : même service OpenVINO,
-`device="CPU"` en config, contrat HTTP inchangé, `jbr_inference/models/registry.toml` inchangé (seul l'endpoint
-réel change de device en interne). **Non nécessaire ici** — les 3 critères passent — mais le
-paramètre `device` doit rester **configurable** (`NPU|CPU`) dans l'implémentation du backend pour
-garder ce filet disponible sans réécriture (dégradation gracieuse si le NPU devient indisponible
-sur une autre machine, ou repli de dev sans matériel NPU).
+Had any of the 3 criteria failed, the documented fallback is: same OpenVINO service,
+`device="CPU"` in config, HTTP contract unchanged, `jbr_inference/models/registry.toml` unchanged (only the real
+endpoint changes device internally). **Not needed here** — all 3 criteria pass — but the
+`device` parameter must stay **configurable** (`NPU|CPU`) in the backend implementation in order to
+keep this safety net available without a rewrite (graceful degradation if the NPU becomes unavailable
+on another machine, or a dev fallback without NPU hardware).
 
-## Recommandations pour l'implémentation du backend
+## Recommendations for the backend implementation
 
-- **Device** : `NPU` (`Intel(R) AI Boost`), driver `32.0.100.4239`, OpenVINO `2026.2.1` (venv
-  Windows `%USERPROFILE%\jbr-npu-spike\.venv` — jetable, le backend recrée son propre venv
-  `.venv-npu` via `uv sync --extra npu` côté outillage du repo, ce venv de spike n'est **pas**
-  celui du produit).
-- **Config `device`** : exposer `NPU|CPU` en paramètre du service (pas de valeur codée en dur), pour
-  garder le repli CPU disponible sans changement de contrat.
-- **Couture réseau** : le service NPU Windows binde `0.0.0.0:8090` (port du placeholder
-  `jbr_inference/models/registry.toml`) ; le client WSL (`jbr_inference/serving/`) résout l'IP hôte via
-  `ip route show default` au démarrage (jamais `localhost`) et compose l'URL
-  `http://<ip-résolue>:8090`. Prévoir une règle de pare-feu Windows scoping le sous-réseau WSL
-  (durcissement) et documenter le port-forward comme non nécessaire (le bind `0.0.0.0` + gateway IP
-  suffit, testé §4).
-- **Shape statique** : `seq_len=128`, pad/troncature côté client — reconduit tel quel du script de
-  sonde `spike_probe_static_seqlen128.py` (retiré en 0.1.1, lisible dans le tag `v0.1.0`), qui servait de
-  patron minimal (graphe jouet, pas le modèle NER réel).
+- **Device**: `NPU` (`Intel(R) AI Boost`), driver `32.0.100.4239`, OpenVINO `2026.2.1` (Windows
+  venv `%USERPROFILE%\jbr-npu-spike\.venv` — throwaway, the backend recreates its own
+  `.venv-npu` venv via `uv sync --extra npu` on the repo tooling side; this spike venv is **not**
+  the product's).
+- **`device` config**: expose `NPU|CPU` as a service parameter (no hard-coded value), to
+  keep the CPU fallback available without a contract change.
+- **Network seam**: the Windows NPU service binds `0.0.0.0:8090` (port of the
+  `jbr_inference/models/registry.toml` placeholder); the WSL client (`jbr_inference/serving/`) resolves the host IP via
+  `ip route show default` at start-up (never `localhost`) and composes the URL
+  `http://<resolved-ip>:8090`. Provide a Windows network-access rule scoped to the WSL subnet
+  (hardening) and document port forwarding as unnecessary (the `0.0.0.0` bind + gateway IP
+  is enough, tested in §4).
+- **Static shape**: `seq_len=128`, padding/truncation on the client side — carried over unchanged from the
+  `spike_probe_static_seqlen128.py` probe script (removed in 0.1.1, readable in the `v0.1.0` tag), which served as a
+  minimal template (toy graph, not the real NER model).

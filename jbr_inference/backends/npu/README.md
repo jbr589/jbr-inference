@@ -1,77 +1,77 @@
-# jbr_inference/backends/npu/ — encodeur NER/anonymisation OpenVINO (NPU) derrière l'API commune
+# jbr_inference/backends/npu/ — OpenVINO (NPU) NER/anonymisation encoder behind the common API
 
-Adaptateur backend NPU : sert le modèle `ner-anonymizer-fr-int8` (registre
-`jbr_inference/models/registry.toml`) via un service OpenVINO **portable**, proxifié en HTTP par
-`OpenVinoNpuBackend` (`adapter.py`) — le protocole `Backend` (`jbr_inference/serving/backends/base.py`),
-rien d'autre. Applique le verdict **GO NPU** et la couture localhost de l'étude de faisabilité
-(`docs/npu/SPIKE.md`) — à lire avant toute manipulation ci-dessous.
+NPU backend adapter: serves the `ner-anonymizer-fr-int8` model (registry
+`jbr_inference/models/registry.toml`) through a **portable** OpenVINO service, proxied over HTTP by
+`OpenVinoNpuBackend` (`adapter.py`) — the `Backend` protocol (`jbr_inference/serving/backends/base.py`),
+nothing else. Applies the **GO NPU** verdict and the localhost seam of the feasibility study
+(`docs/npu/SPIKE.md`) — to be read before any manipulation below.
 
-## Architecture — 3 venvs, 2 OS, 1 code source
+## Architecture — 3 venvs, 2 OSes, 1 source code
 
-| Composant | Où | Deps | Rôle |
+| Component | Where | Deps | Role |
 |---|---|---|---|
-| `jbr_inference/serving/`, `jbr_inference/backends/npu/adapter.py`, `config.py` | WSL, venv de **BASE** (`.venv`) | `httpx` (déjà une dep de base) | Câblé par défaut dans `jbr_inference/serving/app.py` — proxifie en HTTP, jamais d'import OpenVINO. |
-| `jbr_inference/backends/npu/convert_model.py` | WSL, venv dédié **`.venv-npu`** (`uv sync --extra npu`) | `optimum-intel[openvino]`, `nncf`, `torch`, `transformers`, `sentencepiece` (lourd, dev-only) | Convertit + quantifie le modèle HF -> OpenVINO IR statique. **Jamais** au runtime du service. |
-| `jbr_inference/backends/npu/server.py` (+ `config.py`, `inference.py`) | **Windows natif** aujourd'hui (demain : Linux `intel_vpu`) | `openvino` + `tokenizers` **uniquement** (`pip install`, pas `uv`/pas ce repo) | Sert l'inférence réelle sur le device NPU/CPU. |
+| `jbr_inference/serving/`, `jbr_inference/backends/npu/adapter.py`, `config.py` | WSL, **BASE** venv (`.venv`) | `httpx` (already a base dep) | Wired by default in `jbr_inference/serving/app.py` — proxies over HTTP, never imports OpenVINO. |
+| `jbr_inference/backends/npu/convert_model.py` | WSL, dedicated **`.venv-npu`** venv (`uv sync --extra npu`) | `optimum-intel[openvino]`, `nncf`, `torch`, `transformers`, `sentencepiece` (heavy, dev-only) | Converts + quantises the HF model -> static OpenVINO IR. **Never** at service runtime. |
+| `jbr_inference/backends/npu/server.py` (+ `config.py`, `inference.py`) | **Native Windows** today (tomorrow: Linux `intel_vpu`) | `openvino` + `tokenizers` **only** (`pip install`, not `uv`/not this repo) | Serves real inference on the NPU/CPU device. |
 
-`server.py`/`config.py`/`inference.py` sont **le même fichier** exécuté sur les trois
-contextes (`.venv-npu` en dry-run CPU sur WSL, venv Windows en NPU réel) — c'est ce qui
-constitue la preuve de portabilité (cf. `docs/bench/proofs/npu-2026-07-21.md`), pas juste une
-affirmation.
+`server.py`/`config.py`/`inference.py` are **the same file** run in all three
+contexts (`.venv-npu` as a CPU dry run on WSL, Windows venv on the real NPU) — that is what
+constitutes the portability proof (see `docs/bench/proofs/npu-2026-07-21.md`), not just an
+assertion.
 
-## 1. Modèle retenu et conversion (WSL, `.venv-npu`)
+## 1. Model chosen and conversion (WSL, `.venv-npu`)
 
-**Modèle** : [`Jean-Baptiste/camembert-ner`](https://huggingface.co/Jean-Baptiste/camembert-ner)
-(licence MIT, CamemBERT-base ~110M paramètres) — NER français, labels `O`/`I-LOC`/`I-PER`/
-`I-ORG`/`I-MISC` (schéma **IO**, sans distinction `B-`/`I-` de début d'entité : deux
-entités adjacentes de même type fusionnent en une seule span dans `extract_entities`,
-limite connue du modèle, pas un bug de l'implémentation).
+**Model**: [`Jean-Baptiste/camembert-ner`](https://huggingface.co/Jean-Baptiste/camembert-ner)
+(MIT licence, CamemBERT-base ~110M parameters) — French NER, labels `O`/`I-LOC`/`I-PER`/
+`I-ORG`/`I-MISC` (**IO** scheme, with no `B-`/`I-` distinction for the start of an entity: two
+adjacent entities of the same type merge into a single span in `extract_entities`,
+a known limitation of the model, not an implementation bug).
 
 ```bash
-cd /chemin/vers/jbr-inference   # racine de votre checkout
+cd /path/to/jbr-inference   # root of your checkout
 UV_PROJECT_ENVIRONMENT=.venv-npu uv sync --extra npu --python 3.12
 .venv-npu/bin/python -m jbr_inference.backends.npu.convert_model --out models/weights/ner-anonymizer-fr-int8
 ```
 
-Produit (poids **non committés**, gitignorés — `models/weights/`) :
-`openvino_model.xml`/`.bin` (INT8, shape statique `[1, 128]`), `tokenizer.json`,
-`id2label.json` (+ fichiers additionnels de `save_pretrained`, inutiles au runtime).
+Produces (weights **not committed**, gitignored — `models/weights/`):
+`openvino_model.xml`/`.bin` (INT8, static shape `[1, 128]`), `tokenizer.json`,
+`id2label.json` (+ additional `save_pretrained` files, useless at runtime).
 
-**Quantization retenue : INT8 poids uniquement** (`OVWeightQuantizationConfig(bits=8,
-sym=True)`), PAS la quantization statique poids+activations (`OVQuantizationConfig`,
-SmoothQuant) — cette dernière a levé une `RuntimeError:
-Check 'convert->constant_fold(...)' failed` d'OpenVINO **2026.2.1** au `compile_model()`
-d'un modèle reshape en shape statique (reproductible sur CPU, indépendante de l'ordre
-reshape/quantize — testé dans les deux sens). La quantization poids-seule
-compile et infère correctement en shape statique (vérifié CPU **et** NPU) et satisfait
-`quant_policy = "OpenVINO INT8"` du registre, sans jeu de calibration. Si une version
-OpenVINO future corrige ce bug et qu'une quantization poids+activations est souhaitée
-(gain de latence potentiel), retester `OVQuantizationConfig` avant de rouvrir ce choix.
+**Quantisation chosen: INT8 weights only** (`OVWeightQuantizationConfig(bits=8,
+sym=True)`), NOT static weights+activations quantisation (`OVQuantizationConfig`,
+SmoothQuant) — the latter raised a `RuntimeError:
+Check 'convert->constant_fold(...)' failed` from OpenVINO **2026.2.1** at the `compile_model()`
+of a model reshaped to a static shape (reproducible on CPU, independent of the
+reshape/quantise order — tested both ways). Weight-only quantisation
+compiles and infers correctly with a static shape (checked on CPU **and** NPU) and satisfies
+the registry's `quant_policy = "OpenVINO INT8"`, without a calibration set. If a future
+OpenVINO version fixes this bug and weights+activations quantisation is wanted
+(potential latency gain), retest `OVQuantizationConfig` before reopening this choice.
 
-**Piège connu** : `transformers==5.0.0` casse la conversion slow->fast du
-tokenizer SentencePiece Unigram de CamemBERT (`TypeError: argument 'vocab': 'str' object
-cannot be converted to 'PyTuple'`) — régression amont. Épinglé `transformers>=4.46,<5`
-dans `pyproject.toml` (extra `[npu]`). Nécessite aussi `sentencepiece` + `protobuf`
-(non listés comme deps directes d'`optimum-intel`, mais requis à l'extraction du
-vocabulaire SentencePiece — sans eux, `AutoTokenizer.from_pretrained` échoue).
+**Known pitfall**: `transformers==5.0.0` breaks the slow->fast conversion of CamemBERT's
+SentencePiece Unigram tokenizer (`TypeError: argument 'vocab': 'str' object
+cannot be converted to 'PyTuple'`) — an upstream regression. `transformers>=4.46,<5` is pinned
+in `pyproject.toml` (`[npu]` extra). It also needs `sentencepiece` + `protobuf`
+(not listed as direct deps of `optimum-intel`, but required when extracting the
+SentencePiece vocabulary — without them, `AutoTokenizer.from_pretrained` fails).
 
-## 2. Déploiement du service (Windows natif)
+## 2. Deploying the service (native Windows)
 
-Le NPU n'est pas visible depuis WSL2 (aucun `/dev/accel*`) — le service tourne en
-**Windows natif**, piloté depuis WSL via l'interop (`powershell.exe`). Le code source de
-référence reste le checkout du dépôt côté WSL ; le déploiement Windows est une **copie**,
-pas une fourche (à refaire après toute modification de `jbr_inference/backends/npu/{config,inference,
+The NPU is not visible from WSL2 (no `/dev/accel*`) — the service runs on
+**native Windows**, driven from WSL via interop (`powershell.exe`). The reference
+source code stays in the repository checkout on the WSL side; the Windows deployment is a **copy**,
+not a fork (to be redone after any change to `jbr_inference/backends/npu/{config,inference,
 server}.py`).
 
-### 2.1. Copier le code + le modèle vers le filesystem Windows
+### 2.1. Copy the code + the model to the Windows filesystem
 
 ```bash
-# Dossier de déploiement côté Windows (%USERPROFILE%\jbr-inference-npu), vu depuis WSL.
-# Adaptez NPU_DEPLOY si vous le placez ailleurs.
+# Deployment folder on the Windows side (%USERPROFILE%\jbr-inference-npu), seen from WSL.
+# Adjust NPU_DEPLOY if you put it elsewhere.
 WIN_HOME="$(wslpath "$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r')")"
 NPU_DEPLOY="$WIN_HOME/jbr-inference-npu"
 mkdir -p "$NPU_DEPLOY/app/jbr_inference/backends/npu" "$NPU_DEPLOY/model"
-cd /chemin/vers/jbr-inference   # racine de votre checkout
+cd /path/to/jbr-inference   # root of your checkout
 cp jbr_inference/__init__.py "$NPU_DEPLOY/app/jbr_inference/__init__.py"
 cp jbr_inference/backends/__init__.py "$NPU_DEPLOY/app/jbr_inference/backends/__init__.py"
 cp jbr_inference/backends/npu/{__init__,config,inference,server}.py \
@@ -80,21 +80,21 @@ cp models/weights/ner-anonymizer-fr-int8/{openvino_model.xml,openvino_model.bin,
    "$NPU_DEPLOY/model/"
 ```
 
-Les commandes PowerShell ci-dessous désignent ce même dossier par
+The PowerShell commands below refer to this same folder as
 `$npuHome = Join-Path $env:USERPROFILE 'jbr-inference-npu'`.
 
-### 2.2. Créer le venv Windows runtime (minimal — jamais `torch`/`transformers`)
+### 2.2. Create the Windows runtime venv (minimal — never `torch`/`transformers`)
 
 ```bash
 powershell.exe -Command "\$npuHome = Join-Path \$env:USERPROFILE 'jbr-inference-npu'; py -3.13 -m venv (Join-Path \$npuHome '.venv')"
 powershell.exe -Command "\$npuHome = Join-Path \$env:USERPROFILE 'jbr-inference-npu'; & (Join-Path \$npuHome '.venv\Scripts\python.exe') -m pip install --upgrade pip openvino tokenizers"
 ```
 
-Un Python Windows 3.13 (lanceur `py`) doit être installé (cf. `docs/npu/SPIKE.md` §2 pour la
-version éprouvée). Ce venv est **dédié au produit**, distinct du venv jetable de l'étude
-de faisabilité.
+A Windows Python 3.13 (`py` launcher) must be installed (see `docs/npu/SPIKE.md` §2 for the
+version known to work). This venv is **dedicated to the product**, distinct from the throwaway venv of the feasibility
+study.
 
-### 2.3. Lancer le service (bind `0.0.0.0` — override EXPLICITE de lancement, jamais le défaut du code)
+### 2.3. Start the service (`0.0.0.0` bind — EXPLICIT launch override, never the code default)
 
 ```bash
 powershell.exe -Command "
@@ -113,31 +113,31 @@ Write-Output \"PID:\$(\$p.Id)\"
 "
 ```
 
-**Noter le PID affiché** — discipline PID stricte (arrêt ciblé uniquement, cf. §5).
-Vérifier le démarrage : `cat "$NPU_DEPLOY/server.out.log"` doit
-afficher `[npu-server] listening on 0.0.0.0:8090 (device=NPU, ...)`. Une exception au
-`compile_model(model, "NPU")` (device absent, driver KO) apparaît dans `server.err.log`
-— pas de repli silencieux vers CPU (cf. `docs/npu/SPIKE.md` §3).
+**Note the PID displayed** — strict PID discipline (targeted stop only, see §5).
+Check the start-up: `cat "$NPU_DEPLOY/server.out.log"` must
+show `[npu-server] listening on 0.0.0.0:8090 (device=NPU, ...)`. An exception at
+`compile_model(model, "NPU")` (device absent, driver broken) appears in `server.err.log`
+— no silent fallback to CPU (see `docs/npu/SPIKE.md` §3).
 
-**Note sécurité** (héritée du spike, non re-durcie depuis, cf. `docs/npu/SPIKE.md` §4 note
-sécu) : le bind `0.0.0.0` expose le service à toute interface réseau de la machine (LAN
-inclus). Sur une machine fraîche, un premier lancement peut déclencher une invite
-pare-feu Windows à accepter manuellement. Durcissement recommandé (hors périmètre de
-ce dépôt) : scoper une règle de pare-feu Windows au sous-réseau WSL, ou basculer en
-mode réseau `mirrored` (`.wslconfig`) pour un bind loopback strict.
+**Security note** (inherited from the spike, not hardened since, see `docs/npu/SPIKE.md` §4 security
+note): the `0.0.0.0` bind exposes the service to every network interface of the machine (LAN
+included). On a fresh machine, a first launch may trigger a Windows network-access
+prompt to be accepted manually. Recommended hardening (outside the scope of
+this repository): scope a Windows network-access rule to the WSL subnet, or switch to
+the `mirrored` network mode (`.wslconfig`) for a strict loopback bind.
 
-## 3. Couture localhost WSL -> Windows (reconduite du spike)
+## 3. WSL -> Windows localhost seam (carried over from the spike)
 
-`localhost`/`127.0.0.1` sont **injoignables** depuis WSL en NAT (comportement confirmé
-lors du déploiement, identique au spike) — le client WSL doit résoudre l'IP de la passerelle par
-défaut **dynamiquement** (jamais codée en dur, réattribuée par DHCP interne WSL) :
+`localhost`/`127.0.0.1` are **unreachable** from WSL in NAT mode (behaviour confirmed
+at deployment, identical to the spike) — the WSL client must resolve the default gateway
+IP **dynamically** (never hard-coded, reassigned by WSL's internal DHCP):
 
 ```bash
-GATEWAY_IP=$(ip route show default | awk '{print $3}')   # ou jbr_inference.backends.npu.config.resolve_wsl_gateway_ip()
+GATEWAY_IP=$(ip route show default | awk '{print $3}')   # or jbr_inference.backends.npu.config.resolve_wsl_gateway_ip()
 curl -s http://$GATEWAY_IP:8090/health
 ```
 
-Pour consommer via l'API commune (`jbr_inference/serving/app.py`, venv de BASE, sans OpenVINO) :
+To consume through the common API (`jbr_inference/serving/app.py`, BASE venv, without OpenVINO):
 
 ```bash
 JBR_NPU_BASE_URL="http://$GATEWAY_IP:8090" uv run uvicorn jbr_inference.serving.app:app --host 127.0.0.1 --port 8000
@@ -148,14 +148,14 @@ curl -s http://127.0.0.1:8000/v1/anonymize -H "Content-Type: application/json" \
 ## 4. Tests
 
 ```bash
-uv run pytest -q -m "not gpu and not npu"   # hors-ligne (encodeur factice, MockTransport httpx) — CI
+uv run pytest -q -m "not gpu and not npu"   # offline (dummy encoder, httpx MockTransport) — CI
 GATEWAY_IP=$(ip route show default | awk '{print $3}')
-JBR_NPU_BASE_URL="http://$GATEWAY_IP:8090" uv run pytest -m npu   # local UNIQUEMENT, service réel requis (§2)
+JBR_NPU_BASE_URL="http://$GATEWAY_IP:8090" uv run pytest -m npu   # local ONLY, real service required (§2)
 ```
 
-**Dry-run de portabilité (recommandé avant tout déploiement Windows)** : le même
-`server.py` tourne aussi directement sur WSL/Linux avec `device=CPU`, sans passer par
-l'interop — utile pour itérer vite sur la logique HTTP/inférence :
+**Portability dry run (recommended before any Windows deployment)**: the same
+`server.py` also runs directly on WSL/Linux with `device=CPU`, without going through
+interop — useful to iterate quickly on the HTTP/inference logic:
 
 ```bash
 JBR_NPU_DEVICE=CPU JBR_NPU_HOST=127.0.0.1 JBR_NPU_PORT=8091 \
@@ -163,19 +163,19 @@ JBR_NPU_DEVICE=CPU JBR_NPU_HOST=127.0.0.1 JBR_NPU_PORT=8091 \
   .venv-npu/bin/python -m jbr_inference.backends.npu.server
 ```
 
-## 5. Arrêt propre + relance (par exemple pour le bench)
+## 5. Clean stop + restart (for example for the bench)
 
 ```bash
-# Côté Windows (service NPU) :
-powershell.exe -Command "Stop-Process -Id <PID noté à l'étape 2.3>"
-# Côté WSL (si jbr_inference/serving/app.py de test a été lancé en local) :
-kill <PID noté au lancement d'uvicorn>
+# Windows side (NPU service):
+powershell.exe -Command "Stop-Process -Id <PID noted in step 2.3>"
+# WSL side (if a test jbr_inference/serving/app.py was started locally):
+kill <PID noted when uvicorn started>
 ```
 
-Discipline PID stricte des deux côtés — jamais de `pkill`/`taskkill` large (arrêt
-ciblé par PID, pour ne pas tuer d'autres services de la machine).
+Strict PID discipline on both sides — never a broad `pkill`/`taskkill` (targeted stop
+by PID, so as not to kill other services on the machine).
 
-Pour relancer plus tard (ex. bench NPU vs GPU) : le modèle est déjà converti
-(§1) et déployé (§2.1/2.2) — répéter uniquement l'étape 2.3 (lancement) telle quelle. Si
-`jbr_inference/backends/npu/{config,inference,server}.py` a changé depuis le dernier déploiement,
-refaire d'abord §2.1 (copie du code).
+To restart later (e.g. NPU vs GPU bench): the model is already converted
+(§1) and deployed (§2.1/2.2) — repeat only step 2.3 (launch) as is. If
+`jbr_inference/backends/npu/{config,inference,server}.py` changed since the last deployment,
+redo §2.1 (code copy) first.

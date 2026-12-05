@@ -1,53 +1,53 @@
-# EXTENDING — ajouter un backend, ajouter un modèle
+# EXTENDING — adding a backend, adding a model
 
-Ce guide part du code réel (pas d'API imaginée) : chaque commande et chaque
-chemin cités ci-dessous sont vérifiés contre `jbr_inference/serving/backends/base.py`,
-`jbr_inference/serving/router.py`, `jbr_inference/models/registry.py` et les adaptateurs `jbr_inference/backends/gpu/`
-et `jbr_inference/backends/npu/` existants. Il complète les READMEs déjà en place
+This guide starts from the real code (no imagined API): every command and every
+path cited below is checked against `jbr_inference/serving/backends/base.py`,
+`jbr_inference/serving/router.py`, `jbr_inference/models/registry.py` and the existing adapters in `jbr_inference/backends/gpu/`
+and `jbr_inference/backends/npu/`. It complements the READMEs already in place
 (`jbr_inference/serving/README.md`, `jbr_inference/backends/gpu/README.md`, `jbr_inference/backends/npu/README.md`,
-`jbr_inference/models/README.md`) sans les dupliquer : ici, le **walkthrough** — dans quel
-ordre faire quoi, avec quel fichier toucher à chaque étape.
+`jbr_inference/models/README.md`) without duplicating them: here, the **walkthrough** — in which
+order to do what, and which file to touch at each step.
 
-## Vue d'ensemble : où vit quoi
+## Overview: where everything lives
 
 ```
-jbr_inference/serving/backends/base.py   -> le protocole Backend (contrat neutre)
-jbr_inference/serving/backends/fake.py   -> l'implémentation de référence (en mémoire, déterministe)
-jbr_inference/serving/router.py          -> résout model -> ModelEntry -> Backend, ne connaît QUE le protocole
-jbr_inference/serving/app.py             -> create_app() câble les backends concrets (fake/gpu/npu)
-jbr_inference/models/registry.py         -> vocabulaire fermé backend/task, valide au chargement
-jbr_inference/models/registry.toml       -> la source de vérité du routage modèle -> backend
-jbr_inference/backends/gpu/, jbr_inference/backends/npu/ -> les adaptateurs réels, protocole Backend, zéro import croisé
+jbr_inference/serving/backends/base.py   -> the Backend protocol (neutral contract)
+jbr_inference/serving/backends/fake.py   -> the reference implementation (in-memory, deterministic)
+jbr_inference/serving/router.py          -> resolves model -> ModelEntry -> Backend, knows ONLY the protocol
+jbr_inference/serving/app.py             -> create_app() wires the concrete backends (fake/gpu/npu)
+jbr_inference/models/registry.py         -> closed vocabulary for backend/task, validated at load time
+jbr_inference/models/registry.toml       -> the source of truth for model -> backend routing
+jbr_inference/backends/gpu/, jbr_inference/backends/npu/ -> the real adapters, Backend protocol, zero cross-imports
 ```
 
-Règle structurelle à ne jamais casser : **`jbr_inference/serving/` n'importe jamais un
-backend concret**. Il ne connaît que `jbr_inference.serving.backends.base.Backend`
-(`typing.Protocol`). Ajouter un backend ne doit jamais nécessiter de changer
-une ligne de `jbr_inference/serving/router.py`.
+A structural rule never to break: **`jbr_inference/serving/` never imports a
+concrete backend**. It only knows `jbr_inference.serving.backends.base.Backend`
+(`typing.Protocol`). Adding a backend must never require changing
+a single line of `jbr_inference/serving/router.py`.
 
 ---
 
-## Recette 1 — Ajouter un backend
+## Recipe 1 — Adding a backend
 
-### Étape 1 — partir de `FakeBackend` comme patron
+### Step 1 — start from `FakeBackend` as a template
 
-`jbr_inference/serving/backends/fake.py::FakeBackend` est l'implémentation de référence du
-protocole : en mémoire, sans réseau, déterministe. C'est le point de départ
-le plus sûr pour un nouveau backend — copiez sa structure, remplacez le corps
-par vos appels réels.
+`jbr_inference/serving/backends/fake.py::FakeBackend` is the reference implementation of the
+protocol: in-memory, no network, deterministic. It is the safest starting point
+for a new backend — copy its structure, replace the body
+with your real calls.
 
-Un backend réel (GPU, NPU) suit plutôt le patron **proxy HTTP** de
-`jbr_inference/backends/gpu/adapter.py::LlamaCppGpuBackend` ou
-`jbr_inference/backends/npu/adapter.py::OpenVinoNpuBackend` : la classe ne dépend que de
-`httpx` (déjà une dépendance de base) et parle à un serveur déjà lancé dans
-son propre process/venv. C'est ce choix qui permet à `jbr_inference/serving/app.py` de
-câbler le backend par défaut sans coupler le venv de base à CUDA ou OpenVINO
-(cf. `jbr_inference/backends/gpu/README.md` §« Mode d'intégration retenu »).
+A real backend (GPU, NPU) rather follows the **HTTP proxy** pattern of
+`jbr_inference/backends/gpu/adapter.py::LlamaCppGpuBackend` or
+`jbr_inference/backends/npu/adapter.py::OpenVinoNpuBackend`: the class only depends on
+`httpx` (already a base dependency) and talks to a server that is already running in
+its own process/venv. This is the choice that lets `jbr_inference/serving/app.py` wire
+the backend by default without coupling the base venv to CUDA or OpenVINO
+(see `jbr_inference/backends/gpu/README.md`, section "Integration mode chosen").
 
-### Étape 2 — implémenter le protocole `Backend`
+### Step 2 — implement the `Backend` protocol
 
-Le protocole est défini dans `jbr_inference/serving/backends/base.py`. Il compte **cinq
-méthodes**, dont **quatre obligatoires** et une optionnelle :
+The protocol is defined in `jbr_inference/serving/backends/base.py`. It has **five
+methods**, of which **four are mandatory** and one is optional:
 
 ```python
 class Backend(Protocol):
@@ -66,39 +66,39 @@ class Backend(Protocol):
     def run(self, *, model: str, task: str, payload: dict[str, Any]) -> dict[str, Any]: ...
 ```
 
-- **`health() -> bool`** (obligatoire) — vrai si le backend est disponible.
-  Ne doit **jamais lever** : `jbr_inference/serving/router.py::Router.list_models()` capture
-  toute exception et retombe sur `status="unloaded"` (cf. `router.py` lignes
-  70-77). Le patron proxy HTTP (`LlamaCppGpuBackend.health()`) attrape
-  `httpx.HTTPError` et renvoie `False`.
-- **`available_models() -> list[str]`** (obligatoire) — les `model_id` que ce
-  backend peut effectivement servir *maintenant* (introspection réelle, pas
-  la liste théorique du registre).
-- **`generate(*, model, messages, **params) -> dict`** (obligatoire) — la voie
-  bloquante de `chat`. Retourne `{"role": "assistant", "content": str}`.
-  Contrat V1, appelé ssi `stream` est absent ou `False` — ne change jamais de
-  forme.
-- **`run(*, model, task, payload) -> dict`** (obligatoire) — les tâches
-  non-chat (ex. `anonymize`). Payload et retour opaques pour le routeur,
-  spécifiques à la tâche.
+- **`health() -> bool`** (mandatory) — true if the backend is available.
+  It must **never raise**: `jbr_inference/serving/router.py::Router.list_models()` catches
+  any exception and falls back to `status="unloaded"` (see `router.py` lines
+  70-77). The HTTP proxy pattern (`LlamaCppGpuBackend.health()`) catches
+  `httpx.HTTPError` and returns `False`.
+- **`available_models() -> list[str]`** (mandatory) — the `model_id`s that this
+  backend can actually serve *right now* (real introspection, not
+  the theoretical list from the registry).
+- **`generate(*, model, messages, **params) -> dict`** (mandatory) — the
+  blocking path of `chat`. Returns `{"role": "assistant", "content": str}`.
+  V1 contract, called if and only if `stream` is absent or `False` — its shape never
+  changes.
+- **`run(*, model, task, payload) -> dict`** (mandatory) — non-chat
+  tasks (e.g. `anonymize`). Payload and return value are opaque to the router,
+  specific to the task.
 - **`generate_stream(*, model, messages, **params) -> Iterator[str]`**
-  (**optionnelle**) — la voie streaming SSE de `chat`, yield des chunks de
-  texte bruts. Un backend qui ne la supporte pas la laisse lever
-  `NotImplementedError` (comportement Python par défaut d'une méthode de
-  `Protocol` non implémentée, ou une implémentation explicite qui la lève) —
-  `jbr_inference/serving/router.py` capture ce cas et le traduit en `BackendUnavailableError`
-  (503), jamais une perte silencieuse (cf. `router.py`
-  `chat_stream_from_resolved()`, bloc `except NotImplementedError`).
+  (**optional**) — the SSE streaming path of `chat`, yielding raw text
+  chunks. A backend that does not support it lets it raise
+  `NotImplementedError` (the default Python behaviour of an unimplemented
+  `Protocol` method, or an explicit implementation that raises it) —
+  `jbr_inference/serving/router.py` catches this case and translates it into `BackendUnavailableError`
+  (503), never a silent loss (see `router.py`
+  `chat_stream_from_resolved()`, the `except NotImplementedError` block).
 
-Toute panne réseau/backend en cours d'appel doit être traduite en
-`jbr_inference.serving.backends.base.BackendUnavailableError` — c'est la seule exception
-que le routeur sait mapper vers un `503 backend_unavailable` propre (jamais
-un 500 nu). Voir `LlamaCppGpuBackend.generate()` pour le patron : `try/except
-httpx.HTTPError` → lève `BackendUnavailableError`.
+Any network/backend failure during a call must be translated into
+`jbr_inference.serving.backends.base.BackendUnavailableError` — it is the only exception
+the router knows how to map to a clean `503 backend_unavailable` (never
+a bare 500). See `LlamaCppGpuBackend.generate()` for the pattern: `try/except
+httpx.HTTPError` → raises `BackendUnavailableError`.
 
-### Étape 3 — câbler le backend dans `jbr_inference/serving/app.py`
+### Step 3 — wire the backend into `jbr_inference/serving/app.py`
 
-`jbr_inference/serving/app.py::create_app()` construit le dict `backends` par défaut :
+`jbr_inference/serving/app.py::create_app()` builds the default `backends` dict:
 
 ```python
 resolved_backends: dict[str, Backend] = (
@@ -108,177 +108,177 @@ resolved_backends: dict[str, Backend] = (
 )
 ```
 
-Ajoutez votre backend à ce dict, sous la clé qui sera aussi la valeur
-`backend` de ses entrées de registre (étape 4). L'import de votre module doit
-rester **inoffensif dans le venv de base** : si votre backend a des
-dépendances lourdes (comme `optimum-intel`/`torch` pour NPU ou
-`llama-cpp-python` pour GPU), gardez ces imports **locaux aux fonctions qui en
-ont besoin**, jamais au niveau module de l'adaptateur câblé par défaut — sinon
-`uv sync` (venv de base) et la CI cassent à l'import.
+Add your backend to this dict, under the key that will also be the `backend`
+value of its registry entries (step 4). The import of your module must
+remain **harmless in the base venv**: if your backend has heavy
+dependencies (like `optimum-intel`/`torch` for the NPU or
+`llama-cpp-python` for the GPU), keep those imports **local to the functions that
+need them**, never at module level in the adapter wired by default — otherwise
+`uv sync` (base venv) and CI break at import time.
 
-### Étape 4 — déclarer le backend dans le registre (vocabulaire fermé)
+### Step 4 — declare the backend in the registry (closed vocabulary)
 
-Le champ `backend` d'une entrée `jbr_inference/models/registry.toml` est un **vocabulaire
-fermé**, validé au chargement par `jbr_inference/models/registry.py` :
+The `backend` field of a `jbr_inference/models/registry.toml` entry is a **closed
+vocabulary**, validated at load time by `jbr_inference/models/registry.py`:
 
 ```python
 VALID_BACKENDS = frozenset({"gpu", "npu", "fake"})
 ```
 
-C'est une constante Python, pas une valeur de config — ajouter un nouveau
-backend nécessite d'**éditer cette ligne** dans `jbr_inference/models/registry.py` (et, si
-la tâche servie est nouvelle, la même chose pour `VALID_TASKS`).
+This is a Python constant, not a config value — adding a new
+backend requires **editing this line** in `jbr_inference/models/registry.py` (and, if
+the task being served is new, doing the same for `VALID_TASKS`).
 
-Comportement réel du registre si vous oubliez cette étape (ou en cas de
-typo) : `_parse_entry()` (`jbr_inference/models/registry.py`) écarte silencieusement
-l'entrée du registre chargé — l'entrée n'apparaît jamais dans
-`ModelRegistry.list()`/`.get()` — et émet un `WARNING` explicite sur le
-logger `jbr_inference.models.registry`, avec le `model_id` concerné et la source du
-fichier :
+Real registry behaviour if you forget this step (or in case of a
+typo): `_parse_entry()` (`jbr_inference/models/registry.py`) discards the
+entry from the loaded registry — the entry never appears in
+`ModelRegistry.list()`/`.get()` — and emits an explicit `WARNING` on the
+`jbr_inference.models.registry` logger, with the `model_id` concerned and the file
+source:
 
 ```
-jbr_inference.models.registry: entrée écartée (backend 'mon-backend' hors vocab fermé
-['fake', 'gpu', 'npu']) : model_id='...' (source=...)
+jbr_inference.models.registry: entry discarded (backend 'my-backend' outside the closed vocabulary
+['fake', 'gpu', 'npu']): model_id='...' (source=...)
 ```
 
-C'est un **WARN + écarte, jamais un cast silencieux** — le principe
-appliqué uniformément dans ce dépôt. Le comportement est testé par
+This is **WARN and discard, never a silent cast** — the principle
+applied uniformly in this repository. The behaviour is tested by
 `tests/test_registry.py::test_invalid_backend_entry_is_warned_and_discarded`
-(et son pendant `task`, `test_invalid_task_entry_is_warned_and_discarded`),
-sur la fixture `tests/fixtures/registry_with_invalid_entry.toml` — un modèle
-avec `backend = "quantum"` (hors table) qui disparaît du registre chargé,
-tout en laissant les entrées valides intactes
+(and its `task` counterpart, `test_invalid_task_entry_is_warned_and_discarded`),
+on the fixture `tests/fixtures/registry_with_invalid_entry.toml` — a model
+with `backend = "quantum"` (outside the table) that disappears from the loaded registry,
+while leaving the valid entries intact
 (`test_valid_entry_survives_alongside_invalid_ones`).
 
-Une fois `VALID_BACKENDS` mis à jour, ajoutez une entrée `[[models]]` dans
-`jbr_inference/models/registry.toml` avec `backend = "mon-backend"` et le `task` visé —
-elle devient immédiatement routable.
+Once `VALID_BACKENDS` is updated, add a `[[models]]` entry to
+`jbr_inference/models/registry.toml` with `backend = "my-backend"` and the targeted `task` —
+it becomes routable immediately.
 
-### Étape 5 — zéro couplage croisé, et comment il est vérifié
+### Step 5 — zero cross-coupling, and how it is checked
 
-Un adaptateur backend ne doit **jamais** importer un autre backend. C'est
-vérifié *statiquement* (parsing AST, pas juste une convention) par
-`tests/test_gpu_backend.py::test_backends_gpu_never_imports_npu` : le test
-parcourt l'AST de chaque fichier `.py` sous `jbr_inference/backends/gpu/` et échoue si un
-`import`/`from ... import ...` référence un module dont un segment de nom est
-`npu`. Si vous ajoutez un backend, envisagez un test analogue pour votre
-propre répertoire.
+A backend adapter must **never** import another backend. This is
+checked *statically* (AST parsing, not just a convention) by
+`tests/test_gpu_backend.py::test_backends_gpu_never_imports_npu`: the test
+walks the AST of every `.py` file under `jbr_inference/backends/gpu/` and fails if an
+`import`/`from ... import ...` references a module with a name segment equal to
+`npu`. If you add a backend, consider a similar test for your
+own directory.
 
-### Étape 6 — tests à écrire
+### Step 6 — tests to write
 
-En reprenant le patron de `tests/test_gpu_backend.py`/`tests/test_npu_backend.py` :
+Following the pattern of `tests/test_gpu_backend.py`/`tests/test_npu_backend.py`:
 
-- Le protocole en isolation (`health`, `available_models`, `generate`,
-  `run`, et `generate_stream` si supporté) avec un transport `httpx` mocké
-  (`httpx.MockTransport`, comme `LlamaCppGpuBackend` et `OpenVinoNpuBackend`
-  le font déjà) — jamais un vrai process réseau en test hors-ligne/CI.
-- Le routage bout-en-bout via `ModelRegistry` + `Router` (comme
-  `test_registry_routes_gpu_model_to_gpu_backend_without_router_changes`) :
-  prouve que le routeur n'a pas eu besoin d'être modifié.
-- Le cas `backend_unavailable` (503) quand le serveur réel n'est pas lancé.
-- Si le backend a un mode réel nécessitant du matériel/un serveur externe,
-  ajoutez un marker pytest dédié dans `pyproject.toml`
-  (`[tool.pytest.ini_options].markers`, cf. `gpu`/`npu` existants) et
-  désélectionnez-le en CI (`-m "not gpu and not npu and not <votre-marker>"`).
+- The protocol in isolation (`health`, `available_models`, `generate`,
+  `run`, and `generate_stream` if supported) with a mocked `httpx` transport
+  (`httpx.MockTransport`, as `LlamaCppGpuBackend` and `OpenVinoNpuBackend`
+  already do) — never a real network process in offline/CI tests.
+- End-to-end routing through `ModelRegistry` + `Router` (like
+  `test_registry_routes_gpu_model_to_gpu_backend_without_router_changes`):
+  proves the router did not need to be modified.
+- The `backend_unavailable` (503) case when the real server is not running.
+- If the backend has a real mode that needs hardware or an external server,
+  add a dedicated pytest marker in `pyproject.toml`
+  (`[tool.pytest.ini_options].markers`, see the existing `gpu`/`npu`) and
+  deselect it in CI (`-m "not gpu and not npu and not <your-marker>"`).
 
 ---
 
-## Recette 2 — Ajouter un modèle
+## Recipe 2 — Adding a model
 
 ### GPU (llama.cpp-server)
 
-1. **Acquérir les poids** (GGUF), jamais committés (`.gitignore` :
-   `models/weights/`, `*.gguf`). Suivre le patron de
-   `jbr_inference/backends/gpu/README.md` §2 (téléchargement direct, licence vérifiée
-   ungated, `sha256sum` de contrôle documenté dans le README ou un
+1. **Acquire the weights** (GGUF), never committed (`.gitignore`:
+   `models/weights/`, `*.gguf`). Follow the pattern in
+   `jbr_inference/backends/gpu/README.md` §2 (direct download, licence checked as
+   ungated, `sha256sum` check documented in the README or in a
    `docs/bench/proofs/*.md`).
-2. **Déclarer l'entrée** dans `jbr_inference/models/registry.toml` :
+2. **Declare the entry** in `jbr_inference/models/registry.toml`:
    ```toml
    [[models]]
-   model_id = "mon-modele-gguf"
+   model_id = "my-gguf-model"
    backend = "gpu"
    task = "chat"
    quant_policy = "GGUF Q4_K_M (...)"
 
    [models.endpoint]
-   model_path = "models/weights/mon-modele.gguf"
+   model_path = "models/weights/my-model.gguf"
    base_url = "http://127.0.0.1:8081"
    note = "..."
    ```
-   `model_path` est le chemin résolu par `GpuLifecycleManager` pour l'endpoint
-   admin `activate` (surface `/admin/*`, opt-in) — absent, l'entrée reste
-   routable mais non switchable via cet endpoint (404
+   `model_path` is the path resolved by `GpuLifecycleManager` for the `activate`
+   admin endpoint (the `/admin/*` surface, opt-in) — if absent, the entry stays
+   routable but cannot be switched through this endpoint (404
    `model_path_missing`).
-3. **Contraintes réelles** : le serveur `llama.cpp-server` est piloté par
-   `GpuBackendConfig` (`jbr_inference/backends/gpu/config.py`, préfixe d'env `JBR_GPU_*`) —
-   `model_id`/`model_path`/`host`/`port`/`n_gpu_layers`/`n_ctx` s'y règlent,
-   jamais en dur dans le code. La VRAM disponible borne la taille du modèle
-   et le contexte (`n_ctx`) — cf. `jbr_inference/models/README.md` §« Politiques de
-   quantization » pour le compromis Q4_K_M retenu sur une RTX 3060 12 Go.
-4. **Tester** :
+3. **Real constraints**: the `llama.cpp-server` server is driven by
+   `GpuBackendConfig` (`jbr_inference/backends/gpu/config.py`, env prefix `JBR_GPU_*`) —
+   `model_id`/`model_path`/`host`/`port`/`n_gpu_layers`/`n_ctx` are set there,
+   never hard-coded. The available VRAM bounds the model size
+   and the context (`n_ctx`) — see `jbr_inference/models/README.md`, section "Quantisation
+   policies", for the Q4_K_M trade-off chosen on a 12 GB RTX 3060.
+4. **Test**:
    ```bash
    UV_PROJECT_ENVIRONMENT=.venv-gpu uv sync --extra gpu --python 3.12
-   uv run pytest -q -m "not gpu and not npu"   # hors-ligne, mocks httpx — CI
-   uv run pytest -m gpu                         # local uniquement, serveur réel requis
+   uv run pytest -q -m "not gpu and not npu"   # offline, httpx mocks — CI
+   uv run pytest -m gpu                         # local only, real server required
    ```
 
 ### NPU (OpenVINO)
 
-1. **Convertir + quantifier** le modèle HF vers OpenVINO IR via
-   `jbr_inference/backends/npu/convert_model.py` (venv dédié `.venv-npu`, jamais au
-   runtime du service) :
+1. **Convert + quantise** the HF model to OpenVINO IR via
+   `jbr_inference/backends/npu/convert_model.py` (dedicated `.venv-npu` venv, never at
+   service runtime):
    ```bash
    UV_PROJECT_ENVIRONMENT=.venv-npu uv sync --extra npu --python 3.12
    .venv-npu/bin/python -m jbr_inference.backends.npu.convert_model \
-     --model-id <org/modele-hf> --out models/weights/<nom>
+     --model-id <org/hf-model> --out models/weights/<name>
    ```
-2. **Contrainte réelle : shape statique obligatoire.** Le device NPU ne
-   compile pas de shape dynamique — `convert_model.py` fige
-   `seq_len` à l'export via `model.model.reshape({"input_ids": [1, seq_len],
-   "attention_mask": [1, seq_len]})` (défaut `DEFAULT_SEQ_LEN = 128`,
-   `--seq-len` pour changer). Toute entrée est paddée/tronquée à cette
-   longueur *avant* l'inférence (`jbr_inference/backends/npu/inference.py`, fonctions
-   `pad_or_truncate`/`build_attention_mask`) — jamais laissée à taille
-   variable. Ce n'est pas une limitation à contourner : c'est la condition de
-   compilation sur `NPU` (cf. `docs/npu/SPIKE.md`, verdict GO NPU).
-3. **Quantization retenue : INT8 poids uniquement**
-   (`OVWeightQuantizationConfig(bits=8, sym=True)`), pas la quantization
-   poids+activations — cette dernière a cassé le `compile_model()` en shape
-   statique sur OpenVINO 2026.2.1 (`jbr_inference/backends/npu/README.md` §1, détail du
-   bug reproductible). Si vous ajoutez un modèle, partez de ce même
-   régime tant que le bug amont n'est pas corrigé.
-4. **Déclarer l'entrée** dans `jbr_inference/models/registry.toml` avec `backend = "npu"`,
-   `task = "anonymize"` (ou une nouvelle `task` si le modèle sert autre chose
-   — auquel cas, ajoutez-la d'abord à `VALID_TASKS` dans `jbr_inference/models/registry.py`,
-   même mécanique WARN+écarte que pour `backend`, cf. Recette 1 étape 4).
-5. **Contrainte device** : `NpuBackendConfig.device` (préfixe d'env
-   `JBR_NPU_*`) est aussi un vocabulaire fermé `{"NPU", "CPU"}`
-   (`jbr_inference/backends/npu/config.py::VALID_DEVICES`) — toute autre valeur est WARN +
-   repli sur `"NPU"` (le défaut), jamais propagée telle quelle à
+2. **Real constraint: static shape mandatory.** The NPU device does not
+   compile a dynamic shape — `convert_model.py` freezes
+   `seq_len` at export through `model.model.reshape({"input_ids": [1, seq_len],
+   "attention_mask": [1, seq_len]})` (default `DEFAULT_SEQ_LEN = 128`,
+   `--seq-len` to change it). Every input is padded/truncated to that
+   length *before* inference (`jbr_inference/backends/npu/inference.py`, functions
+   `pad_or_truncate`/`build_attention_mask`) — never left at a
+   variable size. This is not a limitation to work around: it is the
+   compilation condition on `NPU` (see `docs/npu/SPIKE.md`, NPU GO verdict).
+3. **Quantisation chosen: INT8 weights only**
+   (`OVWeightQuantizationConfig(bits=8, sym=True)`), not weights+activations
+   quantisation — the latter broke `compile_model()` with a static
+   shape on OpenVINO 2026.2.1 (`jbr_inference/backends/npu/README.md` §1, details of the
+   reproducible bug). If you add a model, start from that same
+   scheme for as long as the upstream bug is not fixed.
+4. **Declare the entry** in `jbr_inference/models/registry.toml` with `backend = "npu"`,
+   `task = "anonymize"` (or a new `task` if the model serves something else
+   — in which case, first add it to `VALID_TASKS` in `jbr_inference/models/registry.py`,
+   same WARN-and-discard mechanism as for `backend`, see Recipe 1, step 4).
+5. **Device constraint**: `NpuBackendConfig.device` (env prefix
+   `JBR_NPU_*`) is also a closed vocabulary `{"NPU", "CPU"}`
+   (`jbr_inference/backends/npu/config.py::VALID_DEVICES`) — any other value triggers a WARN and a
+   fallback to `"NPU"` (the default), never passed through as-is to
    `openvino.Core().compile_model()`.
-6. **Tester** — patron des tests purs (pas de service requis) dans
-   `tests/test_npu_backend.py` : `pad_or_truncate`, `build_attention_mask`,
-   `extract_entities` (fusion d'entités adjacentes de même label — limite
-   connue du schéma IO du NER, pas un bug), puis :
+6. **Test** — pattern for the pure tests (no service required) in
+   `tests/test_npu_backend.py`: `pad_or_truncate`, `build_attention_mask`,
+   `extract_entities` (merging of adjacent entities with the same label — a known
+   limitation of the NER IO schema, not a bug), then:
    ```bash
-   uv run pytest -q -m "not gpu and not npu"   # hors-ligne (encodeur factice, MockTransport) — CI
+   uv run pytest -q -m "not gpu and not npu"   # offline (dummy encoder, MockTransport) — CI
    GATEWAY_IP=$(ip route show default | awk '{print $3}')
-   JBR_NPU_BASE_URL="http://$GATEWAY_IP:8090" uv run pytest -m npu   # local uniquement, service réel requis
+   JBR_NPU_BASE_URL="http://$GATEWAY_IP:8090" uv run pytest -m npu   # local only, real service required
    ```
 
 ---
 
-## Checklist avant merge
+## Checklist before merge
 
-- [ ] Le nouveau backend implémente les 4 méthodes obligatoires du protocole
-      (+ `generate_stream` si le streaming est pertinent).
-- [ ] `jbr_inference/serving/router.py` n'a pas été modifié pour ajouter le backend (si
-      c'est le cas, quelque chose a fuité hors du protocole).
-- [ ] `VALID_BACKENDS`/`VALID_TASKS` (`jbr_inference/models/registry.py`) mis à jour si
-      nécessaire, avec le test `WARN + écarte` correspondant.
-- [ ] Aucun import croisé vers un autre backend (vérifié par un test AST,
-      cf. `test_backends_gpu_never_imports_npu`).
-- [ ] Tests hors-ligne (mocks) passent en CI ; tests marqués
-      `gpu`/`npu`/`<nouveau-marker>` désélectionnés par défaut.
-- [ ] Import du module câblé par défaut dans `jbr_inference/serving/app.py` reste possible
-      depuis le venv de base (pas de dépendance lourde au niveau module).
+- [ ] The new backend implements the 4 mandatory methods of the protocol
+      (+ `generate_stream` if streaming is relevant).
+- [ ] `jbr_inference/serving/router.py` was not modified to add the backend (if it
+      was, something leaked outside the protocol).
+- [ ] `VALID_BACKENDS`/`VALID_TASKS` (`jbr_inference/models/registry.py`) updated if
+      needed, with the matching `WARN and discard` test.
+- [ ] No cross-import to another backend (checked by an AST test,
+      see `test_backends_gpu_never_imports_npu`).
+- [ ] Offline tests (mocks) pass in CI; tests marked
+      `gpu`/`npu`/`<new-marker>` deselected by default.
+- [ ] Importing the module wired by default in `jbr_inference/serving/app.py` remains possible
+      from the base venv (no heavy dependency at module level).

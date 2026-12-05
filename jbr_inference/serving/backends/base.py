@@ -1,10 +1,9 @@
-"""Protocole `Backend` — l'interface neutre que tout backend implémente.
+"""`Backend` protocol — the neutral interface every backend implements.
 
-`jbr_inference/serving/router.py` ne connaît QUE ce protocole, jamais un backend concret
-(GPU llama.cpp-server, NPU OpenVINO, ou `FakeBackend` ici même).
-Aucun import de `jbr_inference/backends/gpu/` ni `jbr_inference/backends/npu/` n'a sa place dans ce
-paquet
-`serving/` — le zéro couplage croisé est structurel, pas juste documenté.
+`jbr_inference/serving/router.py` knows ONLY this protocol, never a concrete backend
+(GPU llama.cpp-server, NPU OpenVINO, or `FakeBackend` right here).
+No import of `jbr_inference/backends/gpu/` or `jbr_inference/backends/npu/` belongs in this
+`serving/` package — zero cross-coupling is structural, not just documented.
 """
 
 from collections.abc import Iterator
@@ -12,69 +11,69 @@ from typing import Any, Protocol
 
 
 class BackendUnavailableError(RuntimeError):
-    """Levée par un backend invoqué alors qu'il est indisponible.
+    """Raised by a backend invoked while it is unavailable.
 
-    Le routeur vérifie `health()` avant de dispatcher (chemin nominal), mais un
-    backend peut aussi lever cette exception directement depuis `generate`/`run`
-    ou depuis `generate_stream` (ex. perte de connexion pendant le flux réseau
-    vers un backend réel) — le routeur la traduit en erreur 503 claire
-    (`jbr_inference/serving/errors.py`), jamais un 500 nu.
+    The router checks `health()` before dispatching (nominal path), but a
+    backend can also raise this exception directly from `generate`/`run`
+    or from `generate_stream` (e.g. connection lost during the network stream
+    to a real backend) — the router translates it into a clear 503 error
+    (`jbr_inference/serving/errors.py`), never a bare 500.
     """
 
 
 class Backend(Protocol):
-    """Interface neutre implémentée par tout backend (fake, gpu, npu).
+    """Neutral interface implemented by every backend (fake, gpu, npu).
 
-    - `generate` sert la tâche `chat` en mode bloquant (retourne un message
+    - `generate` serves the `chat` task in blocking mode (returns a message
       `{"role": "assistant", "content": str}`).
-    - `generate_stream` sert la tâche `chat` en mode streaming SSE : retourne
-      un `Iterator[str]` de chunks de contenu bruts (le texte seulement, sans
-      enveloppe JSON — le routeur construit les events SSE). La méthode est
-      **optionnelle** : un backend qui ne l'implémente pas lève
-      `NotImplementedError`, que le routeur traduit en `BackendUnavailableError`
-      (503) — jamais une perte silencieuse. Seule la voie `generate_stream`
-      déclenche un flux SSE ; `generate` reste **strictement inchangé** pour la
-      rétro-compat du contrat V1 (`stream:false`).
-    - `run` sert les tâches non-chat (ex. `anonymize`) — payload et retour
-      spécifiques à la tâche, opaques pour le routeur.
-    - `health` / `available_models` permettent au routeur de vérifier la
-      disponibilité et l'inventaire réel d'un backend avant de dispatcher.
+    - `generate_stream` serves the `chat` task in SSE streaming mode: returns
+      an `Iterator[str]` of raw content chunks (the text only, without a
+      JSON envelope — the router builds the SSE events). The method is
+      **optional**: a backend that does not implement it raises
+      `NotImplementedError`, which the router translates into `BackendUnavailableError`
+      (503) — never a silent loss. Only the `generate_stream` path
+      triggers an SSE stream; `generate` remains **strictly unchanged** for
+      backward compatibility with the V1 contract (`stream:false`).
+    - `run` serves non-chat tasks (e.g. `anonymize`) — payload and return
+      specific to the task, opaque to the router.
+    - `health` / `available_models` let the router check a backend's
+      availability and real inventory before dispatching.
     """
 
     def health(self) -> bool:
-        """True si le backend est disponible et prêt à servir des requêtes."""
+        """True if the backend is available and ready to serve requests."""
         ...
 
     def available_models(self) -> list[str]:
-        """Identifiants de modèles que CE backend peut effectivement servir."""
+        """Model identifiers that THIS backend can actually serve."""
         ...
 
     def generate(
         self, *, model: str, messages: list[dict[str, str]], **params: Any
     ) -> dict[str, Any]:
-        """Génère une réponse de chat bloquante pour `model` à partir de `messages`.
+        """Generate a blocking chat response for `model` from `messages`.
 
-        Retourne `{"role": "assistant", "content": str}`.
-        Contrat V1 : appelé ssi `stream` est absent ou `False` — inchangé.
+        Returns `{"role": "assistant", "content": str}`.
+        V1 contract: called iff `stream` is absent or `False` — unchanged.
         """
         ...
 
     def generate_stream(
         self, *, model: str, messages: list[dict[str, str]], **params: Any
     ) -> Iterator[str]:
-        """Génère une réponse de chat en streaming pour `model`.
+        """Generate a streaming chat response for `model`.
 
-        Yield des chunks de contenu bruts (str). Le dernier yield doit être suivi
-        d'un arrêt naturel du générateur (le routeur ajoute `data: [DONE]`).
-        Peut lever `BackendUnavailableError` à tout moment (y compris mid-stream)
-        si la connexion vers le backend aval est perdue — le routeur termine le
-        flux proprement.
+        Yields raw content chunks (str). The last yield must be followed
+        by a natural end of the generator (the router adds `data: [DONE]`).
+        May raise `BackendUnavailableError` at any time (including mid-stream)
+        if the connection to the downstream backend is lost — the router ends the
+        stream cleanly.
 
-        Méthode optionnelle : un backend qui ne supporte pas le streaming lève
+        Optional method: a backend that does not support streaming raises
         `NotImplementedError`.
         """
         ...
 
     def run(self, *, model: str, task: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """Exécute une tâche non-chat (ex. `anonymize`) pour `model`."""
+        """Run a non-chat task (e.g. `anonymize`) for `model`."""
         ...

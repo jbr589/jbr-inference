@@ -1,1 +1,1 @@
-"""Registre modèle->backend + politiques de quantization."""
+"""Model->backend registry + quantisation policies."""

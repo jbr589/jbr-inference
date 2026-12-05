@@ -1,6 +1,6 @@
-# Fixture de test : mélange une entrée VALIDE avec deux entrées invalides
-# (backend hors table, task hors table) pour exercer le comportement
-# "WARN + écartée, jamais castée en silence" de jbr_inference/models/registry.py.
+# Test fixture: mixes one VALID entry with two invalid entries
+# (backend outside the table, task outside the table) to exercise the
+# "WARN and discard, never silently cast" behaviour of jbr_inference/models/registry.py.
 
 [[models]]
 model_id = "fake-chat-7b"

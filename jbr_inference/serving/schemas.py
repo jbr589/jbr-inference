@@ -1,19 +1,19 @@
-"""Schémas pydantic de l'API serving (dont le streaming SSE).
+"""Pydantic schemas of the serving API (including SSE streaming).
 
-`/v1/models` et `/v1/chat/completions` suivent la forme OpenAI (champ `model`,
-`choices[].message`, enveloppe `object`/`data`). `/v1/anonymize` est un
-endpoint propre à jbr-inference (la tâche encodeur NER/anonymisation n'a pas
-d'équivalent dans l'API OpenAI) — schéma minimal mais documenté, même esprit
-(`model` en entrée, réponse structurée typée).
+`/v1/models` and `/v1/chat/completions` follow the OpenAI shape (`model` field,
+`choices[].message`, `object`/`data` envelope). `/v1/anonymize` is a
+jbr-inference-specific endpoint (the NER/anonymisation encoder task has no
+equivalent in the OpenAI API) — minimal but documented schema, same spirit
+(`model` as input, typed structured response).
 
-Streaming SSE :
-- `ChatCompletionRequest.stream` : bool optionnel (défaut None ≡ False).
-  `stream:false`/absent ⇒ voie bloquante V1 **strictement inchangée**.
-  `stream:true` ⇒ flux SSE `text/event-stream` de `chat.completion.chunk`.
-- `ChatCompletionChunkDelta` / `ChatCompletionChunkChoice` / `ChatCompletionChunk` :
-  forme OpenAI de chaque event SSE.
-  Écart documenté : `usage` absent des chunks (comptage de tokens hors périmètre
-  V1, marqué dette — cohérent avec `Usage(0,0,0)` du chemin bloquant).
+SSE streaming:
+- `ChatCompletionRequest.stream`: optional bool (default None ≡ False).
+  `stream:false`/absent => V1 blocking path, **strictly unchanged**.
+  `stream:true` => `text/event-stream` SSE stream of `chat.completion.chunk`.
+- `ChatCompletionChunkDelta` / `ChatCompletionChunkChoice` / `ChatCompletionChunk`:
+  OpenAI shape of each SSE event.
+  Documented deviation: `usage` absent from chunks (token counting out of scope
+  for V1, flagged as debt — consistent with the blocking path's `Usage(0,0,0)`).
 """
 
 from typing import Literal
@@ -33,9 +33,9 @@ class ChatCompletionRequest(BaseModel):
     messages: list[ChatMessage]
     temperature: float | None = None
     max_tokens: int | None = None
-    # Streaming SSE.
-    # `stream:true` ⇒ flux SSE `text/event-stream` de chunks `chat.completion.chunk`.
-    # `stream:false`/absent ⇒ réponse bloquante **strictement inchangée** (rétro-compat V1).
+    # SSE streaming.
+    # `stream:true` => `text/event-stream` SSE stream of `chat.completion.chunk` chunks.
+    # `stream:false`/absent => blocking response, **strictly unchanged** (V1 backward-compatible).
     stream: bool | None = None
 
 
@@ -60,20 +60,20 @@ class ChatCompletionResponse(BaseModel):
     usage: Usage
 
 
-# --- Chat streaming SSE — forme OpenAI `chat.completion.chunk` -----------
+# --- SSE chat streaming — OpenAI `chat.completion.chunk` shape -----------
 #
-# Écarts documentés :
-# - `usage` absent des chunks (V1 — comptage de tokens hors périmètre, dette explicite).
-# - `finish_reason` est None sauf dans le chunk final (chunk vide, delta.content="").
-#   Forme respectée identique au format llama.cpp-server/OpenAI.
+# Documented deviations:
+# - `usage` absent from chunks (V1 — token counting out of scope, explicit debt).
+# - `finish_reason` is None except in the final chunk (empty chunk, delta.content="").
+#   Shape identical to the llama.cpp-server/OpenAI format.
 
 
 class ChatCompletionChunkDelta(BaseModel):
-    """Sous-objet `delta` de chaque chunk SSE.
+    """`delta` sub-object of each SSE chunk.
 
-    Premier chunk : `role="assistant"`, `content=""`.
-    Chunks de contenu : `role` absent (None), `content=<texte partiel>`.
-    Chunk final : `role` absent, `content=""` (suivi de `data: [DONE]`).
+    First chunk: `role="assistant"`, `content=""`.
+    Content chunks: `role` absent (None), `content=<partial text>`.
+    Final chunk: `role` absent, `content=""` (followed by `data: [DONE]`).
     """
 
     role: str | None = None
@@ -100,16 +100,16 @@ class ChatCompletionChunk(BaseModel):
 class ModelInfo(BaseModel):
     id: str
     object: Literal["model"] = "model"
-    # Écart documenté : OpenAI porte l'organisation propriétaire du modèle ;
-    # ici `owned_by` porte le backend qui le sert (gpu|npu|fake) — c'est
-    # l'information utile de ce contrat de routage.
+    # Documented deviation: OpenAI carries the organisation that owns the model;
+    # here `owned_by` carries the backend that serves it (gpu|npu|fake) — this is
+    # the useful information of this routing contract.
     owned_by: str
-    # Écart documenté : champ additionnel absent de l'API OpenAI.
-    # `loaded` = le backend est sain (`health()==True`) ET `model_id` figure
-    # dans `backend.available_models()`. `unloaded` sinon (backend absent, en
-    # panne, ou modèle non encore activé via POST /admin/models/activate).
-    # Calculé par `router.list_models()` à partir du protocole `Backend` neutre
-    # — le router n'importe jamais un backend concret (zéro couplage préservé).
+    # Documented deviation: additional field absent from the OpenAI API.
+    # `loaded` = the backend is healthy (`health()==True`) AND `model_id` appears
+    # in `backend.available_models()`. `unloaded` otherwise (backend absent, down,
+    # or model not yet activated via POST /admin/models/activate).
+    # Computed by `router.list_models()` from the neutral `Backend` protocol
+    # — the router never imports a concrete backend (zero coupling preserved).
     status: Literal["loaded", "unloaded"] = "unloaded"
 
 
@@ -118,7 +118,7 @@ class ModelsListResponse(BaseModel):
     data: list[ModelInfo]
 
 
-# --- Anonymize (endpoint propre à jbr-inference, tâche encodeur NPU) ---------------
+# --- Anonymize (jbr-inference-specific endpoint, NPU encoder task) ---------------
 
 
 class AnonymizeRequest(BaseModel):

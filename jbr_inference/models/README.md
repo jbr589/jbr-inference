@@ -1,47 +1,47 @@
-# jbr_inference/models/ — registre modèle->backend + politiques de quantization
+# jbr_inference/models/ — model->backend registry + quantisation policies
 
-Registre modèle->backend (vocab fermé, WARN+écarté hors table) et politiques
-de quantization.
+Model->backend registry (closed vocabulary, WARN + discard when outside the table) and
+quantisation policies.
 
-## Registre (`registry.toml`, chargé par `registry.py`)
+## Registry (`registry.toml`, loaded by `registry.py`)
 
-Chaque entrée `[[models]]` :
+Each `[[models]]` entry:
 
-| champ          | type                        | rôle                                               |
+| field          | type                        | role                                               |
 |-----------------|------------------------------|------------------------------------------------------|
-| `model_id`      | str                          | identifiant public, exposé par `GET /v1/models`      |
-| `backend`       | `gpu \| npu \| fake`          | **vocab fermé** — hors table => WARN + entrée écartée |
-| `task`          | `chat \| anonymize`           | **vocab fermé** — hors table => WARN + entrée écartée |
-| `quant_policy`  | str libre, documentée ici     | régime de quantization appliqué au modèle             |
-| `endpoint`      | table libre                   | paramètres spécifiques au backend (`base_url`, ...)   |
+| `model_id`      | str                          | public identifier, exposed by `GET /v1/models`      |
+| `backend`       | `gpu \| npu \| fake`          | **closed vocabulary** — outside the table => WARN + entry discarded |
+| `task`          | `chat \| anonymize`           | **closed vocabulary** — outside the table => WARN + entry discarded |
+| `quant_policy`  | free str, documented here     | quantisation regime applied to the model             |
+| `endpoint`      | free table                   | backend-specific parameters (`base_url`, ...)   |
 
-Une entrée dont `backend` ou `task` sort du vocabulaire fermé n'est **jamais**
-castée en silence : elle est écartée au chargement et un `WARNING` explicite
-est loggé (`jbr_inference.models.registry`), avec le `model_id` et la source du fichier —
-couvert par `tests/test_registry.py`.
+An entry whose `backend` or `task` falls outside the closed vocabulary is **never**
+silently cast: it is discarded at load time and an explicit `WARNING`
+is logged (`jbr_inference.models.registry`), with the `model_id` and the file source —
+covered by `tests/test_registry.py`.
 
-Le registre est la **seule** source de routage (`jbr_inference/serving/router.py`) : ajouter
-une entrée `backend = "gpu"` et une entrée `backend = "npu"` fait émerger le
-mode mixte, sans aucune ligne de code couplant les deux backends entre eux.
+The registry is the **only** routing source (`jbr_inference/serving/router.py`): adding
+a `backend = "gpu"` entry and a `backend = "npu"` entry gives rise to the
+mixed mode, without a single line of code coupling the two backends to each other.
 
-## Politiques de quantization par backend
+## Quantisation policies per backend
 
-- **GPU (llama.cpp-server, GGUF)** — quantization **Q4_K_M** par défaut pour
-  un LLM 7-8B (compromis qualité/VRAM éprouvé) : poids ≈ 4.5-5 Go, tient
-  confortablement dans les **12 Go VRAM** de la RTX 3060 avec le contexte.
-  D'autres variantes GGUF (Q5_K_M, Q8_0) restent possibles par entrée de
-  registre si la VRAM le permet ; le choix se documente au cas par cas dans
-  `quant_policy` de l'entrée concernée.
-- **NPU (OpenVINO)** — quantization **INT8** (voire **INT4** pour les plus
-  gros encodeurs) via la conversion vers OpenVINO IR, avec des **shapes
-  statiques obligatoires** (`seq_len = 128` fixe). Le NPU ne compile pas de
-  shape dynamique : toute entrée est paddée/tronquée à 128 tokens en amont de
-  l'inférence, jamais laissée à taille variable.
-- **fake** — aucune quantization (`quant_policy = "none"`) : backend en
-  mémoire, jamais un vrai modèle chargé.
+- **GPU (llama.cpp-server, GGUF)** — **Q4_K_M** quantisation by default for
+  a 7-8B LLM (a proven quality/VRAM trade-off): weights ≈ 4.5-5 GB, fits
+  comfortably in the **12 GB of VRAM** of the RTX 3060 with the context.
+  Other GGUF variants (Q5_K_M, Q8_0) remain possible per registry
+  entry if the VRAM allows; the choice is documented case by case in
+  the `quant_policy` of the entry concerned.
+- **NPU (OpenVINO)** — **INT8** quantisation (even **INT4** for the larger
+  encoders) via conversion to OpenVINO IR, with **mandatory static
+  shapes** (fixed `seq_len = 128`). The NPU does not compile a dynamic
+  shape: every input is padded/truncated to 128 tokens ahead of
+  inference, never left at variable size.
+- **fake** — no quantisation (`quant_policy = "none"`): an in-memory
+  backend, never a real loaded model.
 
-Les **poids de modèles ne sont jamais committés** (`*.gguf`, `*.onnx`,
-`*.xml` — cf. `.gitignore` racine) : ils sont acquis par runbook (cf. les
-README des backends GPU et NPU). `registry.toml` documente déjà les entrées `gpu`/`npu`
-prévues en placeholder de routage (endpoint + quant_policy), pour que le
-contrat soit testable avant que ces backends n'existent réellement.
+**Model weights are never committed** (`*.gguf`, `*.onnx`,
+`*.xml` — see the root `.gitignore`): they are acquired by runbook (see the
+GPU and NPU backend READMEs). `registry.toml` already documents the `gpu`/`npu` entries
+planned as routing placeholders (endpoint + quant_policy), so that the
+contract is testable before these backends actually exist.

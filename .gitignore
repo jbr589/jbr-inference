@@ -9,20 +9,20 @@ __pycache__/
 build/
 dist/
 
-# --- venvs (un venv par backend — jamais mélangés, cf. pyproject.toml) ---
+# --- venvs (one venv per backend — never mixed, see pyproject.toml) ---
 .venv/
 .venv-gpu/
 .venv-npu/
 
-# --- Poids de modèles (volumineux, acquis par runbook — jamais committés) ---
+# --- Model weights (large, acquired through a runbook — never committed) ---
 models/weights/
 *.gguf
 *.bin
 *.onnx
 *.xml
 
-# --- Artefacts CI / SBOM ---
+# --- CI / SBOM artefacts ---
 bom.*
 
-# NB : les résultats de bench committés (docs/bench/results/, docs/bench/proofs/ — JSON/Markdown,
-# petits) ne sont PAS ignorés : ce sont les preuves d'exécution réelle des backends.
+# NB: the committed bench results (docs/bench/results/, docs/bench/proofs/ — JSON/Markdown,
+# small) are NOT ignored: they are the proofs of real backend execution.

@@ -1,13 +1,12 @@
-"""Test GPU du streaming SSE — preuve reelle sur un llama.cpp-server lance localement.
+"""GPU test of SSE streaming: real proof on a locally started llama.cpp-server.
 
-Marque `@pytest.mark.gpu` : exclu de la CI offline (runner sans GPU).
-A lancer localement apres avoir demarre un llama.cpp-server sur le port
-configure par `JBR_GPU_BASE_URL` (defaut : http://127.0.0.1:8082).
+Marked `@pytest.mark.gpu`: excluded from offline CI (runner without a GPU). Run locally after
+starting a llama.cpp-server on the port set by `JBR_GPU_BASE_URL` (default: http://127.0.0.1:8082).
 
-Commande locale (exemple) :
+Local command (example):
   JBR_GPU_BASE_URL=http://127.0.0.1:8082 uv run pytest tests/test_streaming_gpu.py -v -m gpu
 
-Ce test sert egalement de point de depart pour la preuve reelle capturee dans
+This test also serves as a starting point for the real proof captured in
 `docs/bench/proofs/streaming-<date>.md`.
 """
 
@@ -24,23 +23,24 @@ from jbr_inference.backends.gpu.config import GpuBackendConfig
 
 @pytest.mark.gpu
 def test_gpu_stream_yields_multiple_chunks() -> None:
-    """Verifie que le backend GPU stream reel produit plusieurs chunks progressifs.
+    """Check that the real streaming GPU backend produces several progressive chunks.
 
-    Preuve que les tokens arrivent progressivement (pas de bufferisation totale).
+    Proof that the tokens arrive progressively (no full buffering).
     """
     config = GpuBackendConfig.from_env()
     backend = LlamaCppGpuBackend(config=config)
 
-    # Sanity : le serveur doit etre disponible.
+    # Sanity: the server must be available.
     assert backend.health(), (
-        f"llama.cpp-server non disponible sur {config.base_url} — "
-        "verifiez que le serveur est lance avant d'executer ce test."
+        f"llama.cpp-server not available at {config.base_url}: "
+        "check that the server is running before running this test."
     )
 
     models = backend.available_models()
-    assert models, "Aucun modele disponible sur le serveur GPU"
+    assert models, "No model available on the GPU server"
     model_id = models[0]
 
+    # recorded French prompt (sent to a real model, reused in a committed proof)
     messages = [{"role": "user", "content": "Compte de 1 a 5 en francais, un chiffre par ligne."}]
 
     chunks: list[tuple[float, str]] = []
@@ -52,29 +52,27 @@ def test_gpu_stream_yields_multiple_chunks() -> None:
         chunks.append((round(t_now, 3), chunk))
 
     assert len(chunks) >= 3, (
-        f"Attendu au moins 3 chunks progressifs, obtenu {len(chunks)} chunks. "
-        f"Le serveur bufferise peut-etre tout ? Chunks : {chunks!r}"
+        f"Expected at least 3 progressive chunks, got {len(chunks)} chunks. "
+        f"Is the server perhaps buffering everything? Chunks: {chunks!r}"
     )
 
-    # Les chunks arrivent a des moments differents (pas tous en meme temps).
+    # The chunks arrive at different times (not all at once).
     timestamps = [c[0] for c in chunks]
-    assert timestamps[-1] > timestamps[0], (
-        "Tous les chunks arrivent au meme instant (bufferisation ?)."
-    )
+    assert timestamps[-1] > timestamps[0], "All the chunks arrive at the same instant (buffering?)."
 
-    # Log pour la preuve manuelle.
+    # Log for the manual proof.
     total = timestamps[-1]
-    print(f"\n[GPU streaming proof] model={model_id}, {len(chunks)} chunks en {total:.2f}s")
+    print(f"\n[GPU streaming proof] model={model_id}, {len(chunks)} chunks in {total:.2f}s")
     for ts, content in chunks:
         print(f"  t+{ts:.3f}s : {content!r}")
 
 
 @pytest.mark.gpu
 def test_gpu_stream_via_api_endpoint() -> None:
-    """Test end-to-end via l'API FastAPI (avec TestClient) sur backend GPU reel.
+    """End-to-end test via the FastAPI API (with TestClient) on a real GPU backend.
 
-    Verifie que la route `/v1/chat/completions?stream=true` via l'app complete
-    produit un flux SSE valide avec un backend GPU reel.
+    Checks that the `/v1/chat/completions?stream=true` route through the full app
+    produces a valid SSE stream with a real GPU backend.
     """
     from fastapi.testclient import TestClient
 
@@ -85,18 +83,18 @@ def test_gpu_stream_via_api_endpoint() -> None:
     backend = LlamaCppGpuBackend(config=config)
 
     if not backend.health():
-        pytest.skip(f"llama.cpp-server non disponible sur {config.base_url}")
+        pytest.skip(f"llama.cpp-server not available at {config.base_url}")
 
     models = backend.available_models()
     if not models:
-        pytest.skip("Aucun modele disponible sur le serveur GPU")
+        pytest.skip("No model available on the GPU server")
     model_id = models[0]
 
-    # On s'assure que le modele est dans le registre, sinon on skippe.
+    # Make sure the model is in the registry, otherwise skip.
     registry = ModelRegistry.load()
     entry = registry.get(model_id)
     if entry is None:
-        pytest.skip(f"Modele {model_id!r} non trouve dans le registre — ajoutez-le d'abord.")
+        pytest.skip(f"Model {model_id!r} not found in the registry: add it first.")
 
     app = create_app(registry=registry, backends={"gpu": backend})
     client = TestClient(app, raise_server_exceptions=False)
@@ -104,6 +102,8 @@ def test_gpu_stream_via_api_endpoint() -> None:
     lines: list[str] = []
     payload = {
         "model": model_id,
+        # recorded French prompt: sent to a real model and reused
+        # in the committed switch proof
         "messages": [{"role": "user", "content": "Dis bonjour en une phrase courte."}],
         "stream": True,
         "max_tokens": 50,
@@ -117,11 +117,11 @@ def test_gpu_stream_via_api_endpoint() -> None:
                 lines.append(stripped)
 
     last = lines[-1] if lines else ""
-    assert last == "data: [DONE]", f"Flux non termine proprement : {lines[-5:]!r}"
+    assert last == "data: [DONE]", f"Stream did not end cleanly: {lines[-5:]!r}"
     content_lines = [ln for ln in lines if ln.startswith("data: ") and ln != "data: [DONE]"]
-    assert len(content_lines) >= 2, f"Attendu au moins 2 chunks, obtenu {len(content_lines)}"
+    assert len(content_lines) >= 2, f"Expected at least 2 chunks, got {len(content_lines)}"
 
-    # Valider la forme JSON de chaque chunk.
+    # Validate the JSON shape of each chunk.
     for line in content_lines:
         data_str = line[len("data: ") :]
         chunk = json.loads(data_str)

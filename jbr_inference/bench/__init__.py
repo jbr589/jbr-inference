@@ -1,1 +1,1 @@
-"""Harnais commun de comparaison NPU vs GPU (latence / tokens-s / qualité)."""
+"""Common harness for comparing NPU vs GPU (latency / tokens per second / quality)."""

@@ -1,14 +1,14 @@
-"""Tests offline — endpoint download modèle.
+"""Offline tests — model download endpoint.
 
-Transport httpx mocké — AUCUN réseau réel en CI (runner sans GPU ni accès à Hugging Face).
+Mocked httpx transport — NO real network in CI (runner with no GPU and no access to Hugging Face).
 
-Couverture :
-- Allowlist HF (host ≠ huggingface.co → 400).
-- HEAD → total_bytes, progression (octets → pct).
-- Checksum sha256.
-- Création d'entrée registre (vocab fermé WARN+écarte).
-- Erreurs : 400 (hors allowlist), 404 (job inconnu), 409 (conflit en cours).
-- Écriture atomique (rename, pas de fichier partiel en cas d'erreur).
+Coverage:
+- HF allowlist (host ≠ huggingface.co → 400).
+- HEAD → total_bytes, progress (bytes → pct).
+- sha256 checksum.
+- Registry entry creation (closed vocabulary, WARN and discard).
+- Errors: 400 (outside the allowlist), 404 (unknown job), 409 (conflict in progress).
+- Atomic write (rename, no partial file on error).
 """
 
 from __future__ import annotations
@@ -28,12 +28,12 @@ from jbr_inference.models.registry import ModelEntry, ModelRegistry
 from jbr_inference.serving.download import DownloadJob, DownloadRegistry, build_hf_url, run_download
 
 # ---------------------------------------------------------------------------
-# Helpers de transport mocké
+# Mocked transport helpers
 # ---------------------------------------------------------------------------
 
 
 def _fake_content(size: int = 1024) -> bytes:
-    """Génère du contenu binaire déterministe pour les tests."""
+    """Generate deterministic binary content for the tests."""
     return bytes(range(256)) * (size // 256) + bytes(range(size % 256))
 
 
@@ -47,15 +47,15 @@ def _make_mock_transport(
     fail_get: bool = False,
     no_content_length: bool = False,
 ) -> httpx.MockTransport:
-    """Construit un transport httpx mocké qui simule HEAD + GET d'un GGUF fictif.
+    """Build a mocked httpx transport that simulates HEAD + GET of a dummy GGUF.
 
-    `httpx.MockTransport` attend un callable `handler(request) -> Response` —
-    on ne sous-classe pas, on passe un callable directement.
+    `httpx.MockTransport` expects a callable `handler(request) -> Response` —
+    we do not subclass, we pass a callable directly.
     """
 
     def _handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
-        assert "huggingface.co" in url, f"URL hors allowlist dans le mock : {url!r}"
+        assert "huggingface.co" in url, f"URL outside the allowlist in the mock: {url!r}"
 
         if request.method == "HEAD":
             headers: dict[str, str] = {}
@@ -79,7 +79,7 @@ def _make_mock_transport(
 
 
 class TestBuildHfUrl:
-    """Tests de la validation d'allowlist (pur, sans réseau)."""
+    """Tests of the allowlist validation (pure, no network)."""
 
     def test_valid_hf_url_is_constructed(self) -> None:
         repo = "bartowski/Qwen2.5-0.5B-Instruct-GGUF"
@@ -96,9 +96,9 @@ class TestBuildHfUrl:
         assert urlparse(url).hostname == "huggingface.co"
 
     def test_cannot_inject_arbitrary_host_via_repo_id(self) -> None:
-        # Le repo_id est interpolé dans le path, pas dans le host — l'URL
-        # construite est toujours sur huggingface.co. Cette injection ne peut
-        # pas contourner l'allowlist via le template.
+        # The repo_id is interpolated into the path, not the host — the built
+        # URL is always on huggingface.co. This injection cannot
+        # bypass the allowlist through the template.
         from urllib.parse import urlparse
 
         url = build_hf_url("owner/repo", "file.gguf")
@@ -106,23 +106,23 @@ class TestBuildHfUrl:
 
 
 # ---------------------------------------------------------------------------
-# Tests : run_download — moteur asynchrone (transport mocké)
+# Tests: run_download — asynchronous engine (mocked transport)
 # ---------------------------------------------------------------------------
 
 
 class TestRunDownload:
-    """Tests du moteur de download (transport httpx mocké, aucun réseau réel)."""
+    """Tests of the download engine (mocked httpx transport, no real network)."""
 
     def _make_job(self, *, filename: str = "test-model.gguf") -> DownloadJob:
         return DownloadJob(
             job_id=str(uuid.uuid4()),
             repo_id="owner/repo",
             filename=filename,
-            dest_path="",  # sera ignoré — on utilise weights_dir
+            dest_path="",  # will be ignored — weights_dir is used
         )
 
     def test_head_sets_total_bytes(self, tmp_path: Path) -> None:
-        """Un HEAD réussi renseigne total_bytes dans le job."""
+        """A successful HEAD sets total_bytes on the job."""
         content = _fake_content(2048)
         transport = _make_mock_transport(content)
         client = httpx.AsyncClient(transport=transport)
@@ -134,7 +134,7 @@ class TestRunDownload:
         assert job.status == "done"
 
     def test_download_writes_file_correctly(self, tmp_path: Path) -> None:
-        """Le fichier téléchargé est écrit avec le bon contenu."""
+        """The downloaded file is written with the right content."""
         content = _fake_content(4096)
         transport = _make_mock_transport(content)
         client = httpx.AsyncClient(transport=transport)
@@ -147,7 +147,7 @@ class TestRunDownload:
         assert dest.read_bytes() == content
 
     def test_sha256_computed_correctly(self, tmp_path: Path) -> None:
-        """Le sha256 final correspond au hash réel du contenu."""
+        """The final sha256 matches the actual hash of the content."""
         content = _fake_content(8192)
         expected_sha = _sha256(content)
         transport = _make_mock_transport(content)
@@ -160,7 +160,7 @@ class TestRunDownload:
         assert job.status == "done"
 
     def test_received_bytes_equals_content_length_after_download(self, tmp_path: Path) -> None:
-        """received_bytes == len(content) après un download réussi."""
+        """received_bytes == len(content) after a successful download."""
         content = _fake_content(3000)
         transport = _make_mock_transport(content)
         client = httpx.AsyncClient(transport=transport)
@@ -171,7 +171,7 @@ class TestRunDownload:
         assert job.received_bytes == len(content)
 
     def test_pct_is_100_after_successful_download(self, tmp_path: Path) -> None:
-        """pct == 100.0 après un download réussi."""
+        """pct == 100.0 after a successful download."""
         content = _fake_content(1024)
         transport = _make_mock_transport(content)
         client = httpx.AsyncClient(transport=transport)
@@ -182,7 +182,7 @@ class TestRunDownload:
         assert job.pct == 100.0
 
     def test_no_content_length_total_bytes_is_none(self, tmp_path: Path) -> None:
-        """Si Content-Length absent du HEAD, total_bytes reste None."""
+        """If Content-Length is missing from the HEAD, total_bytes stays None."""
         content = _fake_content(512)
         transport = _make_mock_transport(content, no_content_length=True)
         client = httpx.AsyncClient(transport=transport)
@@ -195,7 +195,7 @@ class TestRunDownload:
         assert job.received_bytes == len(content)
 
     def test_get_failure_sets_error_status(self, tmp_path: Path) -> None:
-        """Un GET qui échoue (503) passe le job en état error."""
+        """A GET that fails (503) puts the job in the error state."""
         content = _fake_content(1024)
         transport = _make_mock_transport(content, fail_get=True)
         client = httpx.AsyncClient(transport=transport)
@@ -207,7 +207,7 @@ class TestRunDownload:
         assert job.error is not None
 
     def test_no_tmp_file_left_on_error(self, tmp_path: Path) -> None:
-        """Aucun fichier temporaire ne subsiste après une erreur de download."""
+        """No temporary file remains after a download error."""
         content = _fake_content(1024)
         transport = _make_mock_transport(content, fail_get=True)
         client = httpx.AsyncClient(transport=transport)
@@ -215,21 +215,21 @@ class TestRunDownload:
 
         asyncio.run(run_download(job, weights_dir=tmp_path, client=client))
 
-        # Le fichier final ne doit pas exister (pas de rename partiel)
+        # The final file must not exist (no partial rename)
         assert not (tmp_path / "model-fail.gguf").exists()
-        # Aucun fichier temporaire ne subsiste
+        # No temporary file remains
         tmp_files = [f for f in tmp_path.iterdir() if f.name.startswith(".model-fail.gguf.tmp")]
         assert not tmp_files
 
     def test_atomic_write_no_partial_file_visible(self, tmp_path: Path) -> None:
-        """L'écriture est atomique : le fichier final n'apparaît qu'à la fin."""
+        """The write is atomic: the final file only appears at the end."""
         content = _fake_content(2048)
         seen_during = []
 
         original_rename = Path.rename
 
         def spy_rename(self_path: Path, target: Any) -> Any:
-            # À cet instant, le fichier final ne doit pas encore exister.
+            # At this point, the final file must not exist yet.
             final = tmp_path / "atomic.gguf"
             seen_during.append(final.exists())
             return original_rename(self_path, target)
@@ -241,7 +241,7 @@ class TestRunDownload:
         with patch.object(Path, "rename", spy_rename):
             asyncio.run(run_download(job, weights_dir=tmp_path, client=client))
 
-        # L'entrée `seen_during` contient False (fichier absent avant rename).
+        # `seen_during` contains False (file absent before the rename).
         assert False in seen_during
 
 
@@ -251,7 +251,7 @@ class TestRunDownload:
 
 
 class TestDownloadRegistry:
-    """Tests du registre de jobs en mémoire."""
+    """Tests of the in-memory job registry."""
 
     def test_create_returns_pending_job(self) -> None:
         reg = DownloadRegistry()
@@ -289,7 +289,7 @@ class TestDownloadRegistry:
 
 
 # ---------------------------------------------------------------------------
-# Tests : endpoint HTTP via TestClient (admin mocké, download mocké)
+# Tests: HTTP endpoint via TestClient (mocked admin, mocked download)
 # ---------------------------------------------------------------------------
 
 
@@ -299,7 +299,7 @@ def _make_admin_app(
     weights_dir: Path | None = None,
     repo_root: Path | None = None,
 ) -> Any:
-    """Construit un TestClient avec le router admin monté (lifecycle mocké)."""
+    """Build a TestClient with the admin router mounted (mocked lifecycle)."""
     from unittest.mock import MagicMock
 
     from fastapi import FastAPI, Request
@@ -322,7 +322,7 @@ def _make_admin_app(
         ]
     )
 
-    # Mock du GpuLifecycleManager (on ne teste pas activate ici).
+    # Mock of the GpuLifecycleManager (activate is not tested here).
     mock_manager = MagicMock()
     mock_manager._registry = registry
 
@@ -344,7 +344,7 @@ def _make_admin_app(
                     status_code=403,
                     content={
                         "error": {
-                            "message": "Origin refusée (fail-closed).",
+                            "message": "Origin refused (fail-closed).",
                             "type": "forbidden",
                             "code": "origin_not_allowed",
                         }
@@ -363,7 +363,7 @@ def _make_admin_app(
 
 
 class TestDownloadEndpoint:
-    """Tests HTTP de POST /admin/models/download et GET /admin/models/download/{job_id}."""
+    """HTTP tests of POST /admin/models/download and GET /admin/models/download/{job_id}."""
 
     _ORIGIN = {"origin": "http://localhost:3000"}
 
@@ -400,7 +400,7 @@ class TestDownloadEndpoint:
     def test_get_known_job_returns_status(self, tmp_path: Path) -> None:
         reg = DownloadRegistry()
         client = _make_admin_app(download_registry=reg, weights_dir=tmp_path, repo_root=tmp_path)
-        # Crée un job directement dans le registre.
+        # Create a job directly in the registry.
         job = asyncio.run(
             reg.create(
                 repo_id="owner/repo",
@@ -418,10 +418,10 @@ class TestDownloadEndpoint:
         assert "pct" in body
 
     def test_conflict_returns_409_when_download_in_progress(self, tmp_path: Path) -> None:
-        """Un second POST pour le même filename en cours renvoie 409."""
+        """A second POST for the same filename in progress returns 409."""
         reg = DownloadRegistry()
         client = _make_admin_app(download_registry=reg, weights_dir=tmp_path, repo_root=tmp_path)
-        # Crée un job en état downloading.
+        # Create a job in the downloading state.
         job = asyncio.run(
             reg.create(
                 repo_id="owner/repo",
@@ -440,7 +440,7 @@ class TestDownloadEndpoint:
         assert resp.json()["error"]["code"] == "download_already_in_progress"
 
     def test_done_job_no_longer_conflicts(self, tmp_path: Path) -> None:
-        """Un job terminé (done) ne bloque pas un nouveau download du même fichier."""
+        """A finished (done) job does not block a new download of the same file."""
         reg = DownloadRegistry()
         client = _make_admin_app(download_registry=reg, weights_dir=tmp_path, repo_root=tmp_path)
         job = asyncio.run(
@@ -457,24 +457,24 @@ class TestDownloadEndpoint:
             json={"repo_id": "owner/repo", "filename": "done.gguf"},
             headers=self._ORIGIN,
         )
-        # Un nouveau job est accepté (202)
+        # A new job is accepted (202)
         assert resp.status_code == 202
 
-    # --- Path-traversal : cas rejetés (400 invalid_filename) ---
+    # --- Path traversal: rejected cases (400 invalid_filename) ---
 
     @pytest.mark.parametrize(
         "bad_filename",
         [
-            "../registry.toml",  # remontée de répertoire
-            "/etc/passwd",  # chemin absolu
-            "..",  # segment de remontée seul
-            "foo/bar.gguf",  # séparateur de chemin
-            "",  # vide
-            ".",  # répertoire courant
+            "../registry.toml",  # directory traversal
+            "/etc/passwd",  # absolute path
+            "..",  # lone traversal segment
+            "foo/bar.gguf",  # path separator
+            "",  # empty
+            ".",  # current directory
         ],
     )
     def test_invalid_filename_returns_400(self, tmp_path: Path, bad_filename: str) -> None:
-        """Un filename malformé (path-traversal, absolu, vide, …) est rejeté avec 400."""
+        """A malformed filename (path traversal, absolute, empty, …) is rejected with 400."""
         client = _make_admin_app(weights_dir=tmp_path, repo_root=tmp_path)
         resp = client.post(
             "/admin/models/download",
@@ -482,15 +482,15 @@ class TestDownloadEndpoint:
             headers=self._ORIGIN,
         )
         assert resp.status_code == 400, (
-            f"filename={bad_filename!r} aurait dû être rejeté 400, obtenu {resp.status_code}"
+            f"filename={bad_filename!r} should have been rejected with 400, got {resp.status_code}"
         )
         body = resp.json()
         assert body["error"]["code"] == "invalid_filename", (
-            f"code d'erreur inattendu pour filename={bad_filename!r}: {body}"
+            f"unexpected error code for filename={bad_filename!r}: {body}"
         )
 
     def test_valid_filename_accepted(self, tmp_path: Path) -> None:
-        """Un filename simple valide est accepté (202)."""
+        """A valid simple filename is accepted (202)."""
         client = _make_admin_app(weights_dir=tmp_path, repo_root=tmp_path)
         resp = client.post(
             "/admin/models/download",
@@ -501,13 +501,13 @@ class TestDownloadEndpoint:
 
 
 # ---------------------------------------------------------------------------
-# Tests : création d'entrée registre (vocab fermé)
+# Tests: registry entry creation (closed vocabulary)
 # ---------------------------------------------------------------------------
 
 
 class TestRegistryAppend:
-    """Tests de jbr_inference/models/registry.py::append_or_update_entry (vocab fermé
-    WARN+écarte)."""
+    """Tests of jbr_inference/models/registry.py::append_or_update_entry (closed vocabulary,
+    WARN and discard)."""
 
     def test_append_creates_entry(self, tmp_path: Path) -> None:
         from jbr_inference.models.registry import append_or_update_entry
@@ -557,7 +557,7 @@ class TestRegistryAppend:
         assert entry is not None
         assert entry.quant_policy == "v2"
         assert entry.endpoint["model_path"] == "models/weights/v2.gguf"
-        # Une seule entrée (pas de doublon)
+        # A single entry (no duplicate)
         assert len(loaded.list()) == 1
 
     def test_invalid_backend_raises_valueerror_and_warns(
@@ -569,17 +569,17 @@ class TestRegistryAppend:
 
         reg_path = tmp_path / "registry.toml"
         with caplog.at_level(logging.WARNING, logger="jbr_inference.models.registry"):
-            with pytest.raises(ValueError, match="hors vocab fermé"):
+            with pytest.raises(ValueError, match="outside the closed vocabulary"):
                 append_or_update_entry(
                     model_id="bad-backend",
-                    backend="ollama",  # hors vocab fermé
+                    backend="ollama",  # outside the closed vocabulary
                     task="chat",
                     quant_policy="none",
                     endpoint={},
                     registry_path=reg_path,
                 )
-        assert "hors vocab fermé" in caplog.text
-        # Aucun fichier créé (échec avant écriture)
+        assert "outside the closed vocabulary" in caplog.text
+        # No file created (failure before the write)
         assert not reg_path.exists()
 
     def test_invalid_task_raises_valueerror_and_warns(
@@ -591,16 +591,16 @@ class TestRegistryAppend:
 
         reg_path = tmp_path / "registry.toml"
         with caplog.at_level(logging.WARNING, logger="jbr_inference.models.registry"):
-            with pytest.raises(ValueError, match="hors vocab fermé"):
+            with pytest.raises(ValueError, match="outside the closed vocabulary"):
                 append_or_update_entry(
                     model_id="bad-task",
                     backend="gpu",
-                    task="summarize",  # hors vocab fermé
+                    task="summarize",  # outside the closed vocabulary
                     quant_policy="none",
                     endpoint={},
                     registry_path=reg_path,
                 )
-        assert "hors vocab fermé" in caplog.text
+        assert "outside the closed vocabulary" in caplog.text
         assert not reg_path.exists()
 
     def test_multiple_models_appended_correctly(self, tmp_path: Path) -> None:
@@ -622,11 +622,11 @@ class TestRegistryAppend:
             assert loaded.get(f"model-{i}") is not None
 
     def test_atomic_write_no_corruption(self, tmp_path: Path) -> None:
-        """L'écriture est atomique : aucun fichier partiel si une exception survient."""
+        """The write is atomic: no partial file if an exception occurs."""
         from jbr_inference.models.registry import append_or_update_entry
 
         reg_path = tmp_path / "registry.toml"
-        # Crée une entrée initiale.
+        # Create an initial entry.
         append_or_update_entry(
             model_id="initial",
             backend="gpu",
@@ -637,10 +637,10 @@ class TestRegistryAppend:
         )
         initial_content = reg_path.read_text()
 
-        # Simule une erreur pendant fdopen (après mkstemp, avant rename).
+        # Simulate an error during fdopen (after mkstemp, before the rename).
         def broken_fdopen(fd: int, *args: Any, **kwargs: Any) -> Any:
-            os.close(fd)  # ferme le fd pour déclencher une erreur à l'écriture
-            raise OSError("injection d'erreur test")
+            os.close(fd)  # close the fd to trigger an error on write
+            raise OSError("test error injection")
 
         with patch("jbr_inference.models.registry.os.fdopen", broken_fdopen):
             with pytest.raises(OSError):
@@ -653,20 +653,20 @@ class TestRegistryAppend:
                     registry_path=reg_path,
                 )
 
-        # Le fichier original est inchangé.
+        # The original file is unchanged.
         assert reg_path.read_text() == initial_content
 
 
 # ---------------------------------------------------------------------------
-# Tests : intégration moteur → registre (progression + entrée créée)
+# Tests: engine → registry integration (progress + entry created)
 # ---------------------------------------------------------------------------
 
 
 class TestDownloadAndRegisterIntegration:
-    """Test de bout en bout : download mocké + création d'entrée registre."""
+    """End-to-end test: mocked download + registry entry creation."""
 
     def test_download_done_creates_registry_entry(self, tmp_path: Path) -> None:
-        """Après un download réussi, l'entrée est dans le registre."""
+        """After a successful download, the entry is in the registry."""
         from jbr_inference.models.registry import append_or_update_entry
 
         reg_path = tmp_path / "registry.toml"
@@ -687,7 +687,7 @@ class TestDownloadAndRegisterIntegration:
         assert job.status == "done"
         assert job.sha256 == expected_sha
 
-        # Simule la création de l'entrée registre.
+        # Simulate the registry entry creation.
         model_path_rel = f"models/weights/{job.filename}"
         fn = job.filename
         filename_stem = fn[:-5] if fn.lower().endswith(".gguf") else fn
@@ -697,7 +697,7 @@ class TestDownloadAndRegisterIntegration:
             model_id=model_id,
             backend="gpu",
             task="chat",
-            quant_policy=f"GGUF (téléchargé depuis {job.repo_id}/{job.filename})",
+            quant_policy=f"GGUF (downloaded from {job.repo_id}/{job.filename})",
             endpoint={
                 "model_path": model_path_rel,
                 "base_url": "http://127.0.0.1:8081",

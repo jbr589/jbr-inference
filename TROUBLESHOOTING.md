@@ -1,273 +1,273 @@
 # TROUBLESHOOTING
 
-Symptômes courants, classés par domaine, chacun avec un diagnostic vérifiable
-et la solution réelle appliquée dans ce dépôt. N'entre ici que ce qui est
-étayé par le code ou une doc déjà en place (READMEs, `docs/SERVING-SERVICE.md`,
-`docs/npu/SPIKE.md`) — pas de supposition.
+Common symptoms, grouped by area, each with a verifiable diagnosis
+and the actual solution applied in this repository. Only what is
+backed by the code or by documentation already in place (READMEs, `docs/SERVING-SERVICE.md`,
+`docs/npu/SPIKE.md`) goes in here — no guesswork.
 
-## Sommaire
+## Contents
 
-- [Venv / dépendances](#venv--dépendances)
+- [Venv / dependencies](#venv--dependencies)
 - [GPU (CUDA / llama.cpp-server)](#gpu-cuda--llamacpp-server)
 - [NPU (OpenVINO)](#npu-openvino)
 - [Serving / API](#serving--api)
-- [Ports occupés / bind](#ports-occupés--bind)
+- [Ports in use / bind](#ports-in-use--bind)
 
 ---
 
-## Venv / dépendances
+## Venv / dependencies
 
-### `ModuleNotFoundError: No module named 'llama_cpp'` (ou `openvino`, `optimum`, `torch`) en lançant le serving
+### `ModuleNotFoundError: No module named 'llama_cpp'` (or `openvino`, `optimum`, `torch`) when starting the serving layer
 
-**Diagnostic.** Le venv de base (`.venv/`, `uv sync` sans extra) ne contient
-volontairement **aucune** dépendance GPU (CUDA) ni NPU (OpenVINO) — cf.
-`pyproject.toml` §« Dépendances de BASE ». `jbr_inference/serving/app.py` câble par défaut
-`LlamaCppGpuBackend()` et `OpenVinoNpuBackend()`, mais ces deux classes ne
-dépendent que de `httpx` (déjà une dépendance de base) : elles s'importent
-sans erreur même sans CUDA/OpenVINO installés. Si vous obtenez cette erreur,
-c'est qu'un autre point du code importe directement `llama_cpp` ou
-`openvino`/`optimum` au niveau module (ex. vous avez lancé
-`jbr_inference/backends/npu/convert_model.py` ou `jbr_inference/backends/npu/server.py` depuis le
-mauvais venv).
+**Diagnosis.** The base venv (`.venv/`, `uv sync` without an extra) deliberately contains
+**no** GPU (CUDA) or NPU (OpenVINO) dependency — see
+`pyproject.toml`, "Base dependencies" comment. `jbr_inference/serving/app.py` wires `LlamaCppGpuBackend()` and
+`OpenVinoNpuBackend()` by default, but these two classes only
+depend on `httpx` (already a base dependency): they import
+without error even without CUDA/OpenVINO installed. If you get this error,
+it means another point in the code imports `llama_cpp` or
+`openvino`/`optimum` directly at module level (e.g. you started
+`jbr_inference/backends/npu/convert_model.py` or `jbr_inference/backends/npu/server.py` from the
+wrong venv).
 
-**Solution.** Vérifiez quel venv est actif et lancez la bonne commande dans
-le bon venv :
+**Solution.** Check which venv is active and run the right command in
+the right venv:
 
-| Module lancé | Venv requis | Commande de création |
+| Module run | Venv required | Creation command |
 |---|---|---|
 | `uvicorn jbr_inference.serving.app:app` | `.venv` (base) | `uv sync` |
-| `jbr_inference.backends.gpu.server` (lancement réel llama.cpp-server) | `.venv-gpu` | `UV_PROJECT_ENVIRONMENT=.venv-gpu uv sync --extra gpu --python 3.12` |
+| `jbr_inference.backends.gpu.server` (real llama.cpp-server launch) | `.venv-gpu` | `UV_PROJECT_ENVIRONMENT=.venv-gpu uv sync --extra gpu --python 3.12` |
 | `jbr_inference.backends.npu.convert_model` | `.venv-npu` | `UV_PROJECT_ENVIRONMENT=.venv-npu uv sync --extra npu --python 3.12` |
-| `jbr_inference.backends.npu.server` en dry-run CPU sur WSL | `.venv-npu` | idem ci-dessus |
+| `jbr_inference.backends.npu.server` in CPU dry-run on WSL | `.venv-npu` | same as above |
 
-Ne jamais lancer `uv sync --extra all` pour servir un backend réel — c'est
-réservé au lint/typecheck transverse (un extra = un venv dédié, jamais mélangés ; cf. les
-commentaires des extras dans `pyproject.toml`).
+Never run `uv sync --extra all` to serve a real backend — it is
+reserved for cross-cutting lint/typecheck (one extra = one dedicated venv, never mixed; see the
+comments on the extras in `pyproject.toml`).
 
-### `uv sync` semble ignorer `--extra gpu`/`--extra npu` ou écrase `.venv/`
+### `uv sync` seems to ignore `--extra gpu`/`--extra npu` or overwrites `.venv/`
 
-**Diagnostic.** `-p`/`--python` choisit l'**interpréteur**, jamais le chemin
-du venv. Sans `UV_PROJECT_ENVIRONMENT`, `uv sync --extra gpu` installe
-l'extra GPU dans `.venv/` (le venv de base), au lieu de créer `.venv-gpu/` —
-mélange interdit par la discipline venvs-séparés (piège déjà rencontré une fois ;
-cf. `jbr_inference/backends/gpu/README.md` §1).
+**Diagnosis.** `-p`/`--python` selects the **interpreter**, never the path of
+the venv. Without `UV_PROJECT_ENVIRONMENT`, `uv sync --extra gpu` installs
+the GPU extra into `.venv/` (the base venv), instead of creating `.venv-gpu/` —
+a mix forbidden by the separate-venvs discipline (a pitfall already hit once;
+see `jbr_inference/backends/gpu/README.md` §1).
 
-**Solution.** Toujours poser `UV_PROJECT_ENVIRONMENT` explicitement pour un
-extra :
+**Solution.** Always set `UV_PROJECT_ENVIRONMENT` explicitly for an
+extra:
 
 ```bash
 UV_PROJECT_ENVIRONMENT=.venv-gpu uv sync --extra gpu --python 3.12
 UV_PROJECT_ENVIRONMENT=.venv-npu uv sync --extra npu --python 3.12
 ```
 
-### `uv sync --extra npu` refuse de résoudre `transformers`
+### `uv sync --extra npu` refuses to resolve `transformers`
 
-**Diagnostic.** Conflit de contraintes documenté et assumé, pas une erreur
-d'usage : `optimum-intel` (dernière version publiée) déclare
-`transformers<5.1` dans ses propres métadonnées, alors que
-`transformers==5.0.0` casse la conversion du tokenizer SentencePiece de
-CamemBERT (`TypeError: argument 'vocab': 'str' object cannot be converted to
-'PyTuple'`). `pyproject.toml` épingle donc `transformers>=4.46,<5` dans
-l'extra `[npu]` — voir le commentaire détaillé dans `pyproject.toml` juste
-au-dessus de la dépendance `transformers`.
+**Diagnosis.** A documented and accepted constraint conflict, not a usage
+error: `optimum-intel` (latest published release) declares
+`transformers<5.1` in its own metadata, whereas
+`transformers==5.0.0` breaks the conversion of the CamemBERT SentencePiece
+tokenizer (`TypeError: argument 'vocab': 'str' object cannot be converted to
+'PyTuple'`). `pyproject.toml` therefore pins `transformers>=4.46,<5` in
+the `[npu]` extra — see the detailed comment in `pyproject.toml` just
+above the `transformers` dependency.
 
-**Solution.** Ne pas tenter de forcer une version `>=5` sans revalider toute
-la chaîne (export + quantization + compile + inférence) — le README documente
-que `transformers==5.5.0` fonctionne à l'identique de `4.57.6` mais reste
-bloqué par la contrainte dure d'`optimum-intel`. Réévaluer uniquement quand
-une version d'`optimum-intel` relève ce plafond.
+**Solution.** Do not try to force a `>=5` version without revalidating the whole
+chain (export + quantisation + compile + inference) — the README documents
+that `transformers==5.5.0` works identically to `4.57.6` but is still
+blocked by the hard constraint of `optimum-intel`. Reassess only when
+a release of `optimum-intel` raises this cap.
 
-### `AutoTokenizer.from_pretrained` échoue pendant `convert_model.py`
+### `AutoTokenizer.from_pretrained` fails during `convert_model.py`
 
-**Diagnostic.** Il manque `sentencepiece` et/ou `protobuf` dans le venv
-`.venv-npu` — ces paquets sont requis pour extraire le vocabulaire
-SentencePiece du tokenizer CamemBERT mais ne sont pas des dépendances
-directes d'`optimum-intel`.
+**Diagnosis.** `sentencepiece` and/or `protobuf` is missing from the
+`.venv-npu` venv — these packages are required to extract the SentencePiece
+vocabulary of the CamemBERT tokenizer but are not direct dependencies
+of `optimum-intel`.
 
-**Solution.** Ils sont déjà listés dans l'extra `[npu]` de `pyproject.toml`
-(`sentencepiece>=0.2`, `protobuf>=5.28`) — vérifier que `uv sync --extra npu`
-a bien été relancé après un pull récent, et que c'est bien `.venv-npu` qui
-est actif (`which python` doit pointer dessus).
+**Solution.** They are already listed in the `[npu]` extra of `pyproject.toml`
+(`sentencepiece>=0.2`, `protobuf>=5.28`) — check that `uv sync --extra npu`
+was re-run after a recent pull, and that `.venv-npu` really is the
+active one (`which python` must point to it).
 
 ---
 
 ## GPU (CUDA / llama.cpp-server)
 
-### Le serveur `llama.cpp-server` crash au démarrage avec une erreur de chargement de bibliothèque CUDA (`libcudart.so.12`, `libcublas.so.12` introuvable)
+### The `llama.cpp-server` server crashes at start-up with a CUDA library loading error (`libcudart.so.12`, `libcublas.so.12` not found)
 
-**Diagnostic.** Le wheel prébuild `llama-cpp-python[server]==0.3.34`
-(installé via l'index tiers `llama-cpp-python-cu125`) ne **bundle pas** les
-bibliothèques CUDA runtime — il s'attend à les trouver via un toolkit CUDA
-système ou `LD_LIBRARY_PATH`. Sur une machine sans toolkit CUDA natif (seul
-`libcuda.so.1`, le driver WSL, présent sous `/usr/lib/wsl/lib/`), le
-chargement échoue.
+**Diagnosis.** The prebuilt wheel `llama-cpp-python[server]==0.3.34`
+(installed through the third-party index `llama-cpp-python-cu125`) does **not bundle**
+the CUDA runtime libraries — it expects to find them through a system CUDA toolkit
+or `LD_LIBRARY_PATH`. On a machine without a native CUDA toolkit (only
+`libcuda.so.1`, the WSL driver, present under `/usr/lib/wsl/lib/`), loading
+fails.
 
-**Solution.** Installer les libs manquantes en wheels pip (pas de
-compilation, juste des `.so`) directement dans `.venv-gpu` :
+**Solution.** Install the missing libs as pip wheels (no
+compilation, just `.so` files) directly into `.venv-gpu`:
 
 ```bash
 .venv-gpu/bin/pip install nvidia-cuda-runtime-cu12 nvidia-cublas-cu12
 ```
 
-Si vous lancez le serveur via `jbr_inference.backends.gpu.server.launch()`, `LD_LIBRARY_PATH`
-est complété automatiquement avec les répertoires `nvidia/*/lib` du venv
-(`_cuda_ld_library_path`, `jbr_inference/backends/gpu/server.py`) — aucune manipulation
-manuelle nécessaire *après* l'installation ci-dessus. Si vous lancez la
-commande `python -m llama_cpp.server` à la main (sans passer par `launch()`),
-il faut exporter `LD_LIBRARY_PATH` vous-même (cf. commande complète dans
+If you start the server through `jbr_inference.backends.gpu.server.launch()`, `LD_LIBRARY_PATH`
+is completed automatically with the venv's `nvidia/*/lib` directories
+(`_cuda_ld_library_path`, `jbr_inference/backends/gpu/server.py`) — no manual
+step needed *after* the installation above. If you run the
+`python -m llama_cpp.server` command by hand (without going through `launch()`),
+you have to export `LD_LIBRARY_PATH` yourself (see the full command in
 `jbr_inference/backends/gpu/README.md` §3).
 
-### `health()` du backend GPU renvoie toujours `False` / les requêtes `chat` sur un modèle GPU répondent `503 backend_unavailable`
+### `health()` of the GPU backend always returns `False` / `chat` requests on a GPU model answer `503 backend_unavailable`
 
-**Diagnostic.** C'est le comportement **attendu**, pas une panne, tant que
-le serveur `llama.cpp-server` n'a pas été lancé séparément (`jbr_inference/serving/app.py`
-câble `LlamaCppGpuBackend()` par défaut, mais celui-ci ne fait que proxifier
-en HTTP — il ne démarre rien lui-même). `Router._resolve()`
-(`jbr_inference/serving/router.py`) vérifie `backend.health()` avant de dispatcher et lève
-`backend_unavailable` (503) si le serveur n'est pas joignable.
+**Diagnosis.** This is the **expected** behaviour, not a failure, as long as
+the `llama.cpp-server` server has not been started separately (`jbr_inference/serving/app.py`
+wires `LlamaCppGpuBackend()` by default, but it only proxies
+over HTTP — it starts nothing itself). `Router._resolve()`
+(`jbr_inference/serving/router.py`) checks `backend.health()` before dispatching and raises
+`backend_unavailable` (503) if the server is not reachable.
 
-**Solution.** Lancer le serveur GPU réel (`jbr_inference/backends/gpu/README.md` §3) avant
-d'appeler `/v1/chat/completions` sur un modèle `backend = "gpu"`. En CI et
-hors-ligne, ce 503 est le comportement correct — les tests hors-ligne
-utilisent le backend `fake`, jamais un backend réel.
+**Solution.** Start the real GPU server (`jbr_inference/backends/gpu/README.md` §3) before
+calling `/v1/chat/completions` on a `backend = "gpu"` model. In CI and
+offline, this 503 is the correct behaviour — the offline tests
+use the `fake` backend, never a real one.
 
 ---
 
 ## NPU (OpenVINO)
 
-### `compile_model()` échoue avec `RuntimeError: Check 'convert->constant_fold(...)' failed`
+### `compile_model()` fails with `RuntimeError: Check 'convert->constant_fold(...)' failed`
 
-**Diagnostic.** Bug connu d'OpenVINO **2026.2.1** avec la quantization
-statique poids+activations (`OVQuantizationConfig`, SmoothQuant) sur un
-modèle reshapé en shape statique — reproductible, indépendant de
-l'ordre reshape/quantize (`jbr_inference/backends/npu/README.md` §1).
+**Diagnosis.** A known bug in OpenVINO **2026.2.1** with static
+weights+activations quantisation (`OVQuantizationConfig`, SmoothQuant) on a
+model reshaped to a static shape — reproducible, independent of the
+reshape/quantise order (`jbr_inference/backends/npu/README.md` §1).
 
-**Solution.** `jbr_inference/backends/npu/convert_model.py` utilise déjà la quantization
-**poids uniquement** (`OVWeightQuantizationConfig(bits=8, sym=True)`), qui
-compile et infère correctement en shape statique — vérifié CPU et NPU. Ne
-pas repasser à `OVQuantizationConfig` tant qu'une version OpenVINO future
-n'a pas corrigé ce bug.
+**Solution.** `jbr_inference/backends/npu/convert_model.py` already uses
+**weights-only** quantisation (`OVWeightQuantizationConfig(bits=8, sym=True)`), which
+compiles and runs inference correctly with a static shape — verified on CPU and NPU. Do not
+go back to `OVQuantizationConfig` until a future OpenVINO release
+has fixed this bug.
 
-### Le modèle NPU répond correctement pour de courtes entrées mais tronque/rejette les longues
+### The NPU model answers correctly for short inputs but truncates/rejects long ones
 
-**Diagnostic.** Le modèle NPU est exporté avec une **shape statique**
-(`seq_len=128` par défaut, `jbr_inference/backends/npu/convert_model.py`) — le device NPU
-ne compile pas de shape dynamique. Toute entrée plus longue que `seq_len`
-est **tronquée**, toute entrée plus courte est **paddée** — ce n'est pas un
-bug, c'est la contrainte de compilation documentée (`docs/npu/SPIKE.md`, verdict GO
-NPU).
+**Diagnosis.** The NPU model is exported with a **static shape**
+(`seq_len=128` by default, `jbr_inference/backends/npu/convert_model.py`) — the NPU device
+does not compile a dynamic shape. Any input longer than `seq_len`
+is **truncated**, any shorter input is **padded** — this is not a
+bug, it is the documented compilation constraint (`docs/npu/SPIKE.md`, NPU GO
+verdict).
 
-**Solution.** Ce n'est pas contournable sans reconvertir le modèle avec un
-`seq_len` plus grand (`--seq-len` de `convert_model.py`) — attention, cela
-augmente le temps de compilation et la mémoire NPU. Si le cas d'usage exige
-des séquences très variables, envisager le chunking en amont plutôt qu'un
-`seq_len` démesuré.
+**Solution.** There is no way around it without reconverting the model with a
+larger `seq_len` (`--seq-len` of `convert_model.py`) — beware, this
+increases compilation time and NPU memory. If the use case requires
+highly variable sequences, consider chunking upstream rather than an
+oversized `seq_len`.
 
-### Le service NPU (Windows natif) démarre mais bascule silencieusement sur CPU
+### The NPU service (native Windows) starts but silently falls back to CPU
 
-**Diagnostic.** Ce n'est **pas** le comportement du code : une exception au
-`compile_model(model, "NPU")` (device absent, driver KO) est écrite dans
-`server.err.log`, sans repli silencieux vers CPU (`docs/npu/SPIKE.md` §3,
-`jbr_inference/backends/npu/README.md` §2.3). Si vous observez un repli silencieux, c'est
-que `JBR_NPU_DEVICE` a été positionné à `"CPU"` explicitement — vérifiez la
-variable d'environnement du process, pas le comportement par défaut.
+**Diagnosis.** This is **not** the behaviour of the code: an exception on
+`compile_model(model, "NPU")` (device absent, driver broken) is written to
+`server.err.log`, with no silent fallback to CPU (`docs/npu/SPIKE.md` §3,
+`jbr_inference/backends/npu/README.md` §2.3). If you observe a silent fallback, it is
+because `JBR_NPU_DEVICE` was explicitly set to `"CPU"` — check the
+process's environment variable, not the default behaviour.
 
-**Solution.** Vérifier `server.err.log` côté Windows pour une exception au
-`compile_model`. Vérifier aussi la valeur de `JBR_NPU_DEVICE` : c'est un
-vocabulaire fermé `{"NPU", "CPU"}` (`jbr_inference/backends/npu/config.py::VALID_DEVICES`)
-— toute valeur hors table (typo `"npu"` minuscule, `"GPU"`, ...) déclenche un
-`WARNING` et un repli sur le défaut `"NPU"` (jamais silencieux, jamais
-propagé tel quel à OpenVINO) :
+**Solution.** Check `server.err.log` on the Windows side for an exception on
+`compile_model`. Also check the value of `JBR_NPU_DEVICE`: it is a closed
+vocabulary `{"NPU", "CPU"}` (`jbr_inference/backends/npu/config.py::VALID_DEVICES`)
+— any value outside the table (a typo such as lowercase `"npu"`, `"GPU"`, ...) triggers a
+`WARNING` and a fallback to the default `"NPU"` (never silent, never
+passed through as-is to OpenVINO):
 
 ```
-jbr_inference.backends.npu.config: JBR_NPU_DEVICE='...' hors vocabulaire fermé
-['CPU', 'NPU'] — repli sur 'NPU'
+jbr_inference.backends.npu.config: JBR_NPU_DEVICE='...' outside the closed vocabulary
+['CPU', 'NPU'] — falling back to 'NPU'
 ```
 
-### Le client WSL ne joint pas le service NPU sur `localhost`/`127.0.0.1`
+### The WSL client cannot reach the NPU service on `localhost`/`127.0.0.1`
 
-**Diagnostic.** Comportement confirmé du NAT WSL2 : `localhost`/`127.0.0.1`
-sont **injoignables** depuis WSL vers un service Windows natif. Le service
-doit être lancé avec `JBR_NPU_HOST=0.0.0.0` côté Windows, et le client WSL
-doit résoudre l'IP de la passerelle par défaut **dynamiquement** (réattribuée
-par DHCP interne WSL, jamais codée en dur).
+**Diagnosis.** Confirmed WSL2 NAT behaviour: `localhost`/`127.0.0.1`
+are **unreachable** from WSL towards a native Windows service. The service
+must be started with `JBR_NPU_HOST=0.0.0.0` on the Windows side, and the WSL client
+must resolve the default gateway IP **dynamically** (reassigned
+by WSL's internal DHCP, never hard-coded).
 
 **Solution.**
 
 ```bash
-GATEWAY_IP=$(ip route show default | awk '{print $3}')   # ou jbr_inference.backends.npu.config.resolve_wsl_gateway_ip()
+GATEWAY_IP=$(ip route show default | awk '{print $3}')   # or jbr_inference.backends.npu.config.resolve_wsl_gateway_ip()
 curl -s http://$GATEWAY_IP:8090/health
 JBR_NPU_BASE_URL="http://$GATEWAY_IP:8090" uv run uvicorn jbr_inference.serving.app:app --host 127.0.0.1 --port 8000
 ```
 
-Voir `jbr_inference/backends/npu/README.md` §3 pour le détail complet.
+See `jbr_inference/backends/npu/README.md` §3 for the full details.
 
 ---
 
 ## Serving / API
 
-### Toutes les requêtes `/admin/*` renvoient `403 origin_not_allowed`
+### All `/admin/*` requests return `403 origin_not_allowed`
 
-**Diagnostic.** La garde Origin (`jbr_inference/serving/origin_guard.py`) est
-**fail-closed** : une requête sans en-tête `Origin`, ou avec une `Origin`
-non-loopback, est refusée systématiquement — même en local, un `curl` sans
-`-H "Origin: ..."` échoue par construction.
+**Diagnosis.** The Origin guard (`jbr_inference/serving/origin_guard.py`) is
+**fail-closed**: a request without an `Origin` header, or with a
+non-loopback `Origin`, is systematically rejected — even locally, a `curl` without
+`-H "Origin: ..."` fails by design.
 
-**Solution.** Ajouter l'en-tête `Origin` loopback explicitement :
+**Solution.** Add the loopback `Origin` header explicitly:
 
 ```bash
 curl -s -X POST -H "Origin: http://127.0.0.1:8000" -H "Content-Type: application/json" \
   -d '{"model_id": "..."}' http://127.0.0.1:8000/admin/models/activate
 ```
 
-Vérifier aussi que le router admin est bien monté :
-`JBR_INFERENCE_ENABLE_ADMIN` doit valoir exactement `"1"` (vocabulaire
-fermé) — voir l'entrée suivante.
+Also check that the admin router is actually mounted:
+`JBR_INFERENCE_ENABLE_ADMIN` must be exactly `"1"` (closed
+vocabulary) — see the next entry.
 
-### Le router admin ne se monte pas alors que `JBR_INFERENCE_ENABLE_ADMIN` semble positionné
+### The admin router does not mount although `JBR_INFERENCE_ENABLE_ADMIN` seems to be set
 
-**Diagnostic.** `_resolve_enable_admin()` (`jbr_inference/serving/app.py`) n'accepte
-**qu'une seule valeur exacte** : `"1"`. Toute autre valeur — absente, vide,
-`"0"`, `"true"`, `"True"`, `"yes"` — est traitée comme `False`, avec un
-`WARNING` explicite si la valeur est non vide et différente de `"1"` :
+**Diagnosis.** `_resolve_enable_admin()` (`jbr_inference/serving/app.py`) accepts
+**only one exact value**: `"1"`. Any other value — absent, empty,
+`"0"`, `"true"`, `"True"`, `"yes"` — is treated as `False`, with an
+explicit `WARNING` if the value is non-empty and different from `"1"`:
 
 ```
-JBR_INFERENCE_ENABLE_ADMIN='true' est hors vocab fermé (seule "1" active
-l'admin) — router admin NON monté.
+JBR_INFERENCE_ENABLE_ADMIN='true' is outside the closed vocabulary (only "1" enables
+admin) — admin router NOT mounted.
 ```
 
-**Solution.** Poser `JBR_INFERENCE_ENABLE_ADMIN=1` (le chiffre `1`, pas le
-mot `true`). Si lancé via systemd, la variable doit être sur l'unité
-(`Environment=JBR_INFERENCE_ENABLE_ADMIN=1`), jamais dans `.bashrc` ou un
-`.env` du projet (systemd ne les lit pas) — cf. `docs/SERVING-SERVICE.md`
+**Solution.** Set `JBR_INFERENCE_ENABLE_ADMIN=1` (the digit `1`, not the
+word `true`). If started through systemd, the variable must be on the unit
+(`Environment=JBR_INFERENCE_ENABLE_ADMIN=1`), never in `.bashrc` or a
+project `.env` (systemd does not read them) — see `docs/SERVING-SERVICE.md`
 §6.
 
-### Une requête `chat/completions` renvoie `500 internal_error` au lieu d'un code attendu
+### A `chat/completions` request returns `500 internal_error` instead of an expected code
 
-**Diagnostic.** `jbr_inference/serving/app.py` a un handler catch-all
-(`_unhandled_exception_handler`) qui garantit qu'aucune exception ne quitte
-l'app sans l'enveloppe `{"error": {...}}` — mais un `500 internal_error`
-signale que l'exception n'était **pas** une `ServingError` anticipée
-(`model_not_found`/`task_not_supported`/`backend_unavailable`). C'est un
-signal de défense en profondeur, pas un cas nominal : un backend a levé une
-exception brute (ex. `httpx.ConnectError`) au lieu de la traduire en
+**Diagnosis.** `jbr_inference/serving/app.py` has a catch-all handler
+(`_unhandled_exception_handler`) that guarantees no exception leaves
+the app without the `{"error": {...}}` envelope — but a `500 internal_error`
+signals that the exception was **not** an anticipated `ServingError`
+(`model_not_found`/`task_not_supported`/`backend_unavailable`). It is a
+defence-in-depth signal, not a nominal case: a backend raised a raw
+exception (e.g. `httpx.ConnectError`) instead of translating it into
 `BackendUnavailableError`.
 
-**Solution.** Si l'erreur vient d'un backend que vous développez, vérifiez
-qu'il traduit bien toute panne réseau en
-`jbr_inference.serving.backends.base.BackendUnavailableError` (cf. EXTENDING.md, Recette 1
-étape 2) plutôt que de laisser fuiter l'exception native de son client HTTP.
+**Solution.** If the error comes from a backend you are developing, check
+that it translates every network failure into
+`jbr_inference.serving.backends.base.BackendUnavailableError` (see EXTENDING.md, Recipe 1
+step 2) rather than letting the native exception of its HTTP client leak.
 
 ---
 
-## Ports occupés / bind
+## Ports in use / bind
 
-### `uvicorn` refuse de démarrer : `[Errno 98] Address already in use` sur le port 8000
+### `uvicorn` refuses to start: `[Errno 98] Address already in use` on port 8000
 
-**Diagnostic.** Un autre process écoute déjà sur `127.0.0.1:8000` — souvent
-une instance précédente du serving non arrêtée proprement (discipline PID
-stricte attendue, cf. `jbr_inference/backends/gpu/README.md`/`jbr_inference/backends/npu/README.md`
-§« Discipline PID stricte »).
+**Diagnosis.** Another process is already listening on `127.0.0.1:8000` — often
+a previous instance of the serving layer that was not stopped cleanly (strict PID
+discipline expected, see `jbr_inference/backends/gpu/README.md`/`jbr_inference/backends/npu/README.md`,
+section "Strict PID discipline").
 
 **Solution.**
 
@@ -275,41 +275,41 @@ stricte attendue, cf. `jbr_inference/backends/gpu/README.md`/`jbr_inference/back
 ss -tlnp | grep 8000
 ```
 
-Identifier le PID en écoute et l'arrêter **ciblé** (`kill <PID>`) — jamais de
-`pkill`/`pgrep` large : ce port peut être partagé avec un service durable
-(`docs/SERVING-SERVICE.md`) ou coexister avec d'autres services locaux
-(ne jamais tuer un process par nom). Pour changer le port du serving,
-`--port <autre>` sur la commande `uvicorn` (jamais codé en dur dans l'app).
+Identify the listening PID and stop it **by target** (`kill <PID>`) — never a broad
+`pkill`/`pgrep`: this port may be shared with a durable service
+(`docs/SERVING-SERVICE.md`) or coexist with other local services
+(never kill a process by name). To change the serving port,
+pass `--port <other>` on the `uvicorn` command (never hard-coded in the app).
 
-### `jbr_inference.bench.runner` ou un backend réel semble se connecter au mauvais serveur
+### `jbr_inference.bench.runner` or a real backend seems to connect to the wrong server
 
-**Diagnostic.** Les ports par défaut sont fixés et documentés — un décalage
-signale généralement une variable d'environnement oubliée ou une commande
-copiée d'un autre contexte :
+**Diagnosis.** The default ports are fixed and documented — a mismatch
+usually points to a forgotten environment variable or a command
+copied from another context:
 
-| Service | Port par défaut | Variable de config |
+| Service | Default port | Config variable |
 |---|---|---|
-| `jbr_inference.serving.app:app` (API OpenAI-compatible) | 8000 | argument `--port` d'uvicorn (pas de variable dédiée dans le code applicatif) |
+| `jbr_inference.serving.app:app` (OpenAI-compatible API) | 8000 | uvicorn's `--port` argument (no dedicated variable in the application code) |
 | `llama.cpp-server` (GPU) | 8081 | `JBR_GPU_PORT`/`JBR_GPU_BASE_URL` (`jbr_inference/backends/gpu/config.py`) |
-| service OpenVINO (NPU) | 8090 | `JBR_NPU_PORT`/`JBR_NPU_BASE_URL` (`jbr_inference/backends/npu/config.py`) |
+| OpenVINO service (NPU) | 8090 | `JBR_NPU_PORT`/`JBR_NPU_BASE_URL` (`jbr_inference/backends/npu/config.py`) |
 
-**Solution.** Vérifier `ss -tlnp | grep <port>` pour confirmer quel process
-écoute réellement à cet endroit, et croiser avec `jbr_inference/models/registry.toml`
-(`[models.endpoint].base_url`) qui documente les URLs attendues par entrée.
+**Solution.** Check `ss -tlnp | grep <port>` to confirm which process
+is actually listening at that address, and cross-check with `jbr_inference/models/registry.toml`
+(`[models.endpoint].base_url`), which documents the URLs expected for each entry.
 
-### Bind `0.0.0.0` du service NPU expose le port au LAN
+### The NPU service's `0.0.0.0` bind exposes the port to the LAN
 
-**Diagnostic.** C'est un choix **explicite et documenté**, pas un défaut :
-le bind `0.0.0.0` côté Windows est nécessaire à la couture WSL→Windows
-(`localhost` injoignable en NAT WSL2, cf. section NPU ci-dessus). Le défaut
-de `NpuBackendConfig` reste `127.0.0.1` (`jbr_inference/backends/npu/config.py`) — c'est
-la commande de *lancement* documentée qui pose `JBR_NPU_HOST=0.0.0.0`
-explicitement.
+**Diagnosis.** This is an **explicit and documented** choice, not a default:
+the `0.0.0.0` bind on the Windows side is needed for the WSL→Windows seam
+(`localhost` unreachable under WSL2 NAT, see the NPU section above). The default
+of `NpuBackendConfig` remains `127.0.0.1` (`jbr_inference/backends/npu/config.py`) — it is
+the documented *launch* command that sets `JBR_NPU_HOST=0.0.0.0`
+explicitly.
 
-**Solution.** Accepter le risque documenté (machine dev/personnelle,
-invite pare-feu Windows au premier lancement) ou durcir en scopant une règle
-de pare-feu Windows au sous-réseau WSL, ou en basculant en mode réseau
-`mirrored` (`.wslconfig`) pour un bind loopback strict — cf.
-`jbr_inference/backends/npu/README.md` §2.3, note sécurité. Le serving lui-même
-(`jbr_inference/serving/app.py`) reste, lui, strictement loopback `127.0.0.1` — jamais
-`0.0.0.0` (cf. `docs/SERVING-SERVICE.md` §1, garde-fou V1 non négociable).
+**Solution.** Accept the documented risk (dev/personal machine,
+Windows inbound-connection prompt on first launch) or harden it by scoping a Windows
+inbound-traffic rule to the WSL subnet, or by switching to the `mirrored`
+network mode (`.wslconfig`) for a strict loopback bind — see
+`jbr_inference/backends/npu/README.md` §2.3, security note. The serving layer itself
+(`jbr_inference/serving/app.py`) remains strictly loopback `127.0.0.1` — never
+`0.0.0.0` (see `docs/SERVING-SERVICE.md` §1, non-negotiable V1 safeguard).

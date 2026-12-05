@@ -1,6 +1,6 @@
-"""Protocole `Backend` neutre + backend fake déterministe.
+"""Neutral `Backend` protocol + deterministic fake backend.
 
-Ne pas confondre avec le paquet `jbr_inference.backends` (adaptateurs GPU/NPU
-concrets) : ce sous-paquet ne porte que le contrat et le fake — le routeur
-(`jbr_inference/serving/router.py`) n'importe jamais un backend concret d'ici.
+Not to be confused with the `jbr_inference.backends` package (concrete GPU/NPU
+adapters): this sub-package only carries the contract and the fake — the router
+(`jbr_inference/serving/router.py`) never imports a concrete backend from here.
 """

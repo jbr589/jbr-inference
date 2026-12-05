@@ -75,7 +75,7 @@ One small run drives the common API against a real GPU model and a real NPU mode
 
 ## Language and contributions
 
-Internal docs and code comments are in French. The README, package metadata and changelog are in English.
+Everything in this repository is in English, except recorded data: French bench samples and NER test inputs (the NER model is French-language) and recorded outputs reproduced verbatim in the bench proofs and the NPU spike notes.
 
 This is a mirror repository: contributions are reviewed and ported by hand. Issues are welcome;
 pull requests are read but not merged as such, and a change that is accepted lands in a later release.

@@ -1,57 +1,56 @@
-# SERVING-SERVICE — service systemd du serving jbr-inference
+# SERVING-SERVICE — systemd service for the jbr-inference serving layer
 
-Runbook du service `jbr-inference-serving.service` (systemd **`--user`**) qui
-sert l'API OpenAI-compatible de jbr-inference sur `http://127.0.0.1:8000`.
+Runbook for the `jbr-inference-serving.service` service (systemd **`--user`**) that
+serves the OpenAI-compatible API of jbr-inference on `http://127.0.0.1:8000`.
 
-L'unité vit **hors dépôt**, sous `~/.config/systemd/user/`, et n'est
-**documentée** qu'ici. **Le dépôt ne porte que ce runbook** — aucun fichier
-`*.service` n'est committé. Dans les exemples ci-dessous, le checkout est
-supposé sous `~/jbr-inference` (`%h/jbr-inference` dans l'unité, où `%h` est le
-répertoire personnel résolu par systemd) : adaptez ce chemin à votre
+The unit lives **outside the repository**, under `~/.config/systemd/user/`, and is
+**documented** only here. **The repository carries nothing but this runbook** — no
+`*.service` file is committed. In the examples below, the checkout is
+assumed to be under `~/jbr-inference` (`%h/jbr-inference` in the unit, where `%h` is the
+home directory resolved by systemd): adapt that path to your
 installation.
 
 ---
 
-## 1. Posture de garde — loopback-bind V1
+## 1. Guard posture — loopback-bind V1
 
-Le serving écoute **`127.0.0.1:8000`** — jamais `0.0.0.0`, jamais une IP
-LAN, jamais une interface publique. Ce choix n'est pas un détail
-d'implémentation : il est le **garde-fou principal de la V1**. La raison :
+The serving layer listens on **`127.0.0.1:8000`** — never `0.0.0.0`, never a LAN
+IP, never a public interface. This choice is not an implementation
+detail: it is the **main safeguard of V1**. The reason:
 
-- **Aucune authentification en V1.** Toute route `/v1/*` est librement
-  accessible ; `/admin/*` est montée uniquement si
-  `JBR_INFERENCE_ENABLE_ADMIN=1` et protégée par une garde `Origin`
-  fail-closed (`jbr_inference/serving/origin_guard.py`), mais cette garde ne remplace pas
-  une authentification réseau. Exposer le service sur `0.0.0.0` sans auth =
-  n'importe quel poste du LAN peut inférer, télécharger et activer des
-  modèles.
-- **Usage dev/personnel, mono-poste.** Contrairement à une simple UI de
-  lecture, le serving exécute des modèles, gère des téléchargements, pilote des
-  backends GPU. Le loopback garantit que seul le poste qui héberge le service
-  peut l'atteindre.
-- **La route d'évolution est auth ≠ bind.** Quand une authentification sera
-  disponible (V-next), le bind pourra s'ouvrir sur décision délibérée ; en
-  attendant, `127.0.0.1` est l'invariant, documenté et non négociable.
+- **No authentication in V1.** Every `/v1/*` route is freely
+  accessible; `/admin/*` is mounted only if
+  `JBR_INFERENCE_ENABLE_ADMIN=1` and protected by a fail-closed `Origin` guard
+  (`jbr_inference/serving/origin_guard.py`), but this guard does not replace
+  network authentication. Exposing the service on `0.0.0.0` without auth =
+  any machine on the LAN can run inference, download and activate
+  models.
+- **Dev/personal use, single machine.** Unlike a simple read-only UI, the serving layer runs models, handles downloads, drives
+  GPU backends. The loopback guarantees that only the machine hosting the service
+  can reach it.
+- **The way forward is auth ≠ bind.** When authentication becomes
+  available (V-next), the bind can be opened up by deliberate decision; until
+  then, `127.0.0.1` is the invariant, documented and non-negotiable.
 
-Le port `8000` est configurable via la variable d'environnement `JBR_PORT`
-(défaut `8000` si absente, cf. §2 « variantes d'unité »). Il n'est codé en dur
-**nulle part dans le code applicatif** — toujours passé en argument uvicorn
-sur l'unité.
+Port `8000` is configurable through the `JBR_PORT` environment variable
+(default `8000` if absent, see §2 "unit variants"). It is hard-coded
+**nowhere in the application code** — always passed as a uvicorn argument
+in the unit.
 
 ---
 
-## 2. Templates (fichiers machine-locaux, hors dépôt)
+## 2. Templates (machine-local files, outside the repository)
 
-Le fichier ci-dessous est un **template à créer à la main**, une fois, sous
-`~/.config/systemd/user/`. Il n'est **committé nulle part** dans ce dépôt.
+The file below is a **template to create by hand**, once, under
+`~/.config/systemd/user/`. It is **committed nowhere** in this repository.
 
-### Variante A — lecture seule (sans admin — chat/models seulement)
+### Variant A — read-only (without admin — chat/models only)
 
 `~/.config/systemd/user/jbr-inference-serving.service`
 
 ```ini
 [Unit]
-Description=jbr-inference serving — API OpenAI-compatible loopback 127.0.0.1:8000 (lecture seule)
+Description=jbr-inference serving — API OpenAI-compatible loopback 127.0.0.1:8000 (read-only)
 After=default.target
 
 [Service]
@@ -66,18 +65,18 @@ RestartSec=5
 WantedBy=default.target
 ```
 
-Dans cette variante, **`JBR_INFERENCE_ENABLE_ADMIN` n'est pas posé** : la
-factory `create_app()` ne monte pas le router `/admin/*` (comportement par
-défaut — lecture seule). Seules les routes publiques sont disponibles :
+In this variant, **`JBR_INFERENCE_ENABLE_ADMIN` is not set**: the
+`create_app()` factory does not mount the `/admin/*` router (default
+behaviour — read-only). Only the public routes are available:
 `GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/anonymize`.
 
-### Variante B — pilotable (avec admin — download/switch depuis un client web local)
+### Variant B — drivable (with admin — download/switch from a local web client)
 
 `~/.config/systemd/user/jbr-inference-serving.service`
 
 ```ini
 [Unit]
-Description=jbr-inference serving — API OpenAI-compatible loopback 127.0.0.1:8000 (admin activé)
+Description=jbr-inference serving — API OpenAI-compatible loopback 127.0.0.1:8000 (admin enabled)
 After=default.target
 
 [Service]
@@ -93,119 +92,119 @@ RestartSec=5
 WantedBy=default.target
 ```
 
-Dans cette variante, `JBR_INFERENCE_ENABLE_ADMIN=1` est posé **sur l'unité**
-(pas dans le shell, pas dans `.env`, pas dans le code) : la factory monte le
-router `/admin/*`, qui expose le download et le switch GPU.
+In this variant, `JBR_INFERENCE_ENABLE_ADMIN=1` is set **in the unit**
+(not in the shell, not in `.env`, not in the code): the factory mounts the
+`/admin/*` router, which exposes download and GPU switch.
 
-**Pourquoi `JBR_INFERENCE_ENABLE_ADMIN=1` est acceptable ici.** Le point
-décisif est le **bind** : un service d'administration écoutant sur `0.0.0.0`
-serait atteignable depuis n'importe quel poste du LAN, et toute machine du
-réseau local pourrait déclencher une exécution arbitraire.
+**Why `JBR_INFERENCE_ENABLE_ADMIN=1` is acceptable here.** The deciding
+point is the **bind**: an administration service listening on `0.0.0.0`
+would be reachable from any machine on the LAN, and any machine on the
+local network could trigger arbitrary execution.
 
-- `jbr-inference-serving.service` écoute sur `127.0.0.1` exclusivement. Un
-  client LAN n'atteint **jamais** ce port : le bind réseau est le garde-fou
-  principal. La garde `Origin` fail-closed (`jbr_inference/serving/origin_guard.py`),
-  vérifiée avant toute I/O sur `/admin/*`, est une **défense en profondeur** :
-  elle ferme aussi les scénarios où un script local mal intentionné enverrait
-  une requête admin sans passer par le navigateur. Mais la première ligne de
-  défense — le loopback-bind — est structurellement plus étroite que toute
-  garde HTTP.
+- `jbr-inference-serving.service` listens on `127.0.0.1` exclusively. A
+  LAN client **never** reaches this port: the network bind is the main
+  safeguard. The fail-closed `Origin` guard (`jbr_inference/serving/origin_guard.py`),
+  checked before any I/O on `/admin/*`, is a **defence in depth**:
+  it also closes the scenarios where a malicious local script would send
+  an admin request without going through the browser. But the first line of
+  defence — the loopback bind — is structurally narrower than any HTTP
+  guard.
 
-  → **L'admin est uniquement atteignable depuis le navigateur sur l'hôte.**
-  C'est l'usage attendu : une interface web locale (servie en loopback sur
-  l'hôte, sur un port quelconque) pilote le serving. Aucun client LAN ne peut
-  déclencher un download ou un switch.
+  → **Admin is only reachable from the browser on the host.**
+  This is the expected use: a local web interface (served on loopback on
+  the host, on any port) drives the serving layer. No LAN client can
+  trigger a download or a switch.
 
-En production (service permanent, sans usage interactif en parallèle),
-**commencer par la variante A** (lecture seule). Passer à la variante B
-uniquement quand une interface locale doit piloter le serving (download/switch).
+In production (a permanent service, with no interactive use in parallel),
+**start with variant A** (read-only). Move to variant B
+only when a local interface has to drive the serving layer (download/switch).
 
-**Pour changer de variante :** éditer l'unité, ajouter ou retirer la ligne
-`Environment=JBR_INFERENCE_ENABLE_ADMIN=1`, puis `daemon-reload` + `restart`
-(§3). Aucun autre service n'est à redémarrer — le serving est indépendant.
+**To change variant:** edit the unit, add or remove the line
+`Environment=JBR_INFERENCE_ENABLE_ADMIN=1`, then `daemon-reload` + `restart`
+(§3). No other service needs restarting — the serving layer is independent.
 
 ---
 
 ## 3. Activation
 
-Une fois le fichier créé sous `~/.config/systemd/user/` :
+Once the file has been created under `~/.config/systemd/user/`:
 
 ```bash
 systemctl --user daemon-reload
 systemctl --user enable --now jbr-inference-serving
 ```
 
-Vérification immédiate que le service est actif :
+Immediate check that the service is active:
 
 ```bash
 systemctl --user status jbr-inference-serving
 ```
 
-Doit afficher `active (running)`.
+Must show `active (running)`.
 
 ---
 
-## 4. Vérifications
+## 4. Checks
 
-### Service en écoute
+### Service listening
 
 ```bash
-# Port 8000 en écoute loopback uniquement
+# Port 8000 listening on loopback only
 ss -tlnp | grep 8000
 ```
 
-Doit afficher `127.0.0.1:8000` — jamais `0.0.0.0:8000`.
+Must show `127.0.0.1:8000` — never `0.0.0.0:8000`.
 
-### API opérationnelle
+### Working API
 
 ```bash
-# Liste des modèles (format OpenAI)
+# List of models (OpenAI format)
 curl -s http://127.0.0.1:8000/v1/models | python3 -m json.tool
 ```
 
-Doit renvoyer `{"object": "list", "data": [...]}` avec les modèles du registre
-(`jbr_inference/models/registry.toml`). Tant qu'un backend GPU/NPU réel n'est pas démarré,
-les modèles correspondants répondent `503 backend_unavailable` à la
-complétion — comportement attendu, pas une panne.
+Must return `{"object": "list", "data": [...]}` with the models of the registry
+(`jbr_inference/models/registry.toml`). As long as no real GPU/NPU backend is started,
+the corresponding models answer `503 backend_unavailable` to the
+completion — expected behaviour, not a failure.
 
 ### Logs
 
 ```bash
-# 40 dernières lignes (boot + éventuelles erreurs)
+# Last 40 lines (boot + any errors)
 journalctl --user -u jbr-inference-serving -n 40
 
-# Suivi en temps réel
+# Follow in real time
 journalctl --user -u jbr-inference-serving -f
 ```
 
-Lignes attendues au démarrage (variante B — admin activé) :
+Lines expected at start-up (variant B — admin enabled):
 
 ```
 INFO:     Started server process [<pid>]
 INFO:     Waiting for application startup.
-INFO:jbr_inference.serving.app:jbr_inference.serving.app: router admin monté (JBR_INFERENCE_ENABLE_ADMIN=1)
+INFO:jbr_inference.serving.app:jbr_inference.serving.app: admin router mounted (JBR_INFERENCE_ENABLE_ADMIN=1)
 INFO:     Application startup complete.
 INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
 ```
 
-En variante A (lecture seule), la ligne `router admin monté` est absente et
-remplacée par `router admin non monté (JBR_INFERENCE_ENABLE_ADMIN≠1)`.
+In variant A (read-only), the `admin router mounted` line is absent and
+replaced by `admin router not mounted (JBR_INFERENCE_ENABLE_ADMIN≠1)`.
 
-### Test admin (variante B seulement)
+### Admin test (variant B only)
 
 ```bash
-# POST /admin/models/activate — active un modèle GPU (route réelle, nécessite ENABLE_ADMIN=1)
-# Remplacez "qwen2.5-0.5b-instruct-q4km" par un model_id existant dans jbr_inference/models/registry.toml.
+# POST /admin/models/activate — activates a GPU model (real route, needs ENABLE_ADMIN=1)
+# Replace "qwen2.5-0.5b-instruct-q4km" with a model_id that exists in jbr_inference/models/registry.toml.
 curl -s -X POST \
      -H "Origin: http://127.0.0.1:8000" \
      -H "Content-Type: application/json" \
      -d '{"model_id": "qwen2.5-0.5b-instruct-q4km"}' \
      http://127.0.0.1:8000/admin/models/activate | python3 -m json.tool
 
-# Réponse attendue si le backend GPU est actif :  {"status": "ok", "model_id": "qwen2.5-0.5b-instruct-q4km"}
-# Réponse attendue si le backend GPU n'est pas démarré : 404 avec code "model_not_found" ou "model_path_missing".
+# Expected response if the GPU backend is active:  {"status": "ok", "model_id": "qwen2.5-0.5b-instruct-q4km"}
+# Expected response if the GPU backend is not started: 404 with code "model_not_found" or "model_path_missing".
 
-# Sans Origin loopback → 403 attendu (garde fail-closed)
+# Without a loopback Origin → 403 expected (fail-closed guard)
 curl -s -X POST \
      -H "Content-Type: application/json" \
      -d '{"model_id": "qwen2.5-0.5b-instruct-q4km"}' \
@@ -214,18 +213,18 @@ curl -s -X POST \
 
 ---
 
-## 5. Gestion du service
+## 5. Managing the service
 
-### Redémarrage après mise à jour du code
+### Restart after a code update
 
 ```bash
-# Après un git pull / git checkout dans ~/jbr-inference :
+# After a git pull / git checkout in ~/jbr-inference:
 systemctl --user restart jbr-inference-serving
 journalctl --user -u jbr-inference-serving -n 20
 ```
 
-Si `pyproject.toml` ou `uv.lock` a changé, resynchroniser le venv de base
-avant le restart :
+If `pyproject.toml` or `uv.lock` has changed, resynchronise the base venv
+before the restart:
 
 ```bash
 cd ~/jbr-inference
@@ -233,50 +232,50 @@ uv sync
 systemctl --user restart jbr-inference-serving
 ```
 
-### Arrêt temporaire
+### Temporary stop
 
 ```bash
 systemctl --user stop jbr-inference-serving
 ```
 
-### Désactivation définitive
+### Permanent deactivation
 
 ```bash
 systemctl --user disable --now jbr-inference-serving
 ```
 
-L'unité reste sur disque sous `~/.config/systemd/user/` — réactivable via
-`enable --now` sans la recréer.
+The unit stays on disk under `~/.config/systemd/user/` — it can be reactivated with
+`enable --now` without recreating it.
 
 ---
 
-## 6. Points à retenir
+## 6. Points to remember
 
-- **`WorkingDirectory` = le checkout du dépôt** (`%h/jbr-inference` dans
-  l'exemple). `jbr_inference/serving/app.py` est importé depuis la racine du
-  projet — uvicorn doit être lancé depuis ce répertoire (ou le paquet installé
-  dans le venv) pour que le module `jbr_inference.serving.app` se résolve.
-- **`Environment=PATH` met `.venv/bin` en tête.** uvicorn et Python doivent
-  provenir du venv de base (`.venv/`) — c'est lui qui contient FastAPI,
-  pydantic et toutes les dépendances du serving. Sans lui en tête de PATH,
-  systemd résoudrait `uvicorn` depuis `/usr/bin` (ou absent), avec un
-  environnement Python sans les dépendances du projet.
-- **`ExecStart` pointe l'uvicorn du venv directement** (chemin absolu
-  `.venv/bin/uvicorn`). Pas de `python -m uvicorn` ni de `uv run uvicorn` —
-  l'interpréteur résolu est celui du venv, non ambiguïté.
-- **`Type=simple`** (pas `oneshot`) : uvicorn est un serveur qui tourne en
-  continu, pas une commande qui se termine — `Restart=on-failure` + `RestartSec=5`
-  le redémarre après un crash sans intervention manuelle.
-- **`JBR_INFERENCE_ENABLE_ADMIN` sur l'unité, pas dans le shell.** L'unité est
-  la seule source de vérité pour cet opt-in. Poser la variable dans `.bashrc`
-  ou un `.env` hors unité ne fonctionnerait pas (systemd ne lit ni le `.bashrc`
-  ni les `.env` du projet — son environnement est isolé).
-- **Le port `8000` est documenté, jamais codé en dur dans l'app.** Pour le
-  changer, modifier `--port 8000` sur la ligne `ExecStart`, puis `daemon-reload`
-  + `restart`. Mettre à jour aussi tout client configuré avec ce port en dur.
-- **`JBR_INFERENCE_ENABLE_ADMIN` suit le vocabulaire fermé.** Seule la valeur
-  exacte `"1"` active le router admin ; toute autre valeur (absent, vide, `"0"`,
-  `"true"`, …) ⇒ admin non monté + `WARN` dans les logs (principe « WARN +
-  écarte, jamais cast silencieux » — cf. `jbr_inference/serving/app.py`,
-  `_resolve_enable_admin()`). Ce comportement est couvert par les tests
+- **`WorkingDirectory` = the repository checkout** (`%h/jbr-inference` in
+  the example). `jbr_inference/serving/app.py` is imported from the project
+  root — uvicorn must be launched from that directory (or the package installed
+  in the venv) so that the `jbr_inference.serving.app` module resolves.
+- **`Environment=PATH` puts `.venv/bin` first.** uvicorn and Python must
+  come from the base venv (`.venv/`) — it is the one that holds FastAPI,
+  pydantic and all the serving dependencies. Without it first in PATH,
+  systemd would resolve `uvicorn` from `/usr/bin` (or find none), with a
+  Python environment lacking the project's dependencies.
+- **`ExecStart` points directly at the venv's uvicorn** (absolute path
+  `.venv/bin/uvicorn`). No `python -m uvicorn` or `uv run uvicorn` —
+  the resolved interpreter is the venv's, with no ambiguity.
+- **`Type=simple`** (not `oneshot`): uvicorn is a server that runs
+  continuously, not a command that terminates — `Restart=on-failure` + `RestartSec=5`
+  restarts it after a crash without manual intervention.
+- **`JBR_INFERENCE_ENABLE_ADMIN` in the unit, not in the shell.** The unit is
+  the only source of truth for this opt-in. Setting the variable in `.bashrc`
+  or a `.env` outside the unit would not work (systemd reads neither `.bashrc`
+  nor the project's `.env` files — its environment is isolated).
+- **Port `8000` is documented, never hard-coded in the app.** To
+  change it, edit `--port 8000` on the `ExecStart` line, then `daemon-reload`
+  + `restart`. Also update any client configured with this port hard-coded.
+- **`JBR_INFERENCE_ENABLE_ADMIN` follows the closed vocabulary.** Only the exact
+  value `"1"` enables the admin router; any other value (absent, empty, `"0"`,
+  `"true"`, …) ⇒ admin not mounted + a `WARN` in the logs (principle "WARN and
+  discard, never a silent cast" — see `jbr_inference/serving/app.py`,
+  `_resolve_enable_admin()`). This behaviour is covered by the tests
   (`tests/`).

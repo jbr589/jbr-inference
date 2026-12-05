@@ -1,26 +1,28 @@
-# Preuve — POST /admin/models/deactivate — 2026-07-23
+# Proof — POST /admin/models/deactivate — 2026-07-23
 
-## Contexte
+The recorded outputs, model replies included, are reproduced verbatim.
 
-Preuve de la feature V-next `POST /admin/models/deactivate` :
-décharger le modèle GPU actif sans en charger un autre, libérant la VRAM.
+## Context
 
-## Pourquoi la preuve end-to-end est différée
+Proof of the V-next feature `POST /admin/models/deactivate`:
+unload the active GPU model without loading another one, freeing the VRAM.
 
-Au moment de la capture :
+## Why the end-to-end proof is deferred
 
-- Serving de l'utilisateur actif : `127.0.0.1:8000` (PID 2097053) — **intouchable**.
-- llama.cpp actif : `127.0.0.1:8081` (PID 2132405) — **intouchable**.
-- VRAM utilisée : **7381 MiB / 12288 MiB** (RTX 3060, un seul LLM en VRAM).
-- Lancer un 2e serving de preuve sur `:8010` chargerait un 2e GGUF → dépassement
-  mémoire probable → crash du serving de l'utilisateur. Hors périmètre autorisé.
+At the time of the capture:
 
-La preuve end-to-end (activate → `/v1/models` loaded → deactivate → unloaded + nvidia-smi)
-sera capturée lors de la prochaine fenêtre de maintenance sans serving actif.
+- The user's active serving: `127.0.0.1:8000` (PID 2097053) — **must not be touched**.
+- Active llama.cpp: `127.0.0.1:8081` (PID 2132405) — **must not be touched**.
+- VRAM used: **7381 MiB / 12288 MiB** (RTX 3060, a single LLM in VRAM).
+- Starting a 2nd proof serving on `:8010` would load a 2nd GGUF → likely memory
+  overrun → crash of the user's serving. Outside the authorised scope.
 
-## Preuve offline (subprocess mocké — 100% reproductible en CI)
+The end-to-end proof (activate → `/v1/models` loaded → deactivate → unloaded + nvidia-smi)
+will be captured during the next maintenance window with no active serving.
 
-### Commande
+## Offline proof (mocked subprocess — 100% reproducible in CI)
+
+### Command
 
 ```
 uv run pytest -q -m "not gpu and not npu" -v \
@@ -28,7 +30,7 @@ uv run pytest -q -m "not gpu and not npu" -v \
   tests/test_management.py::TestDeactivateEndpoint
 ```
 
-### Résultat
+### Result
 
 ```
 platform linux -- Python 3.14.4, pytest-9.1.1, pluggy-1.6.0
@@ -51,33 +53,33 @@ tests/test_management.py::TestDeactivateEndpoint::test_deactivate_not_mounted_wi
 10 passed, 1 warning in 0.25s
 ```
 
-### Suite complète (non-régression)
+### Full suite (non-regression)
 
 ```
 uv run pytest -q -m "not gpu and not npu"
 185 passed, 5 deselected, 1 warning in 3.78s
 ```
 
-## Ce que les tests prouvent
+## What the tests prove
 
-| Scénario | Test | Résultat attendu |
+| Scenario | Test | Expected result |
 |---|---|---|
-| `model_id` inconnu du registre | `test_deactivate_unknown_model_returns_404_model_not_found` | 404 `model_not_found` |
+| `model_id` unknown to the registry | `test_deactivate_unknown_model_returns_404_model_not_found` | 404 `model_not_found` |
 | backend≠gpu | `test_deactivate_non_gpu_model_returns_404_not_gpu_backend` | 404 `not_gpu_backend` |
-| Sans en-tête Origin | `test_deactivate_no_origin_returns_403` | 403 `origin_not_allowed` |
-| Modèle chargé → stop mocké | `test_deactivate_loaded_model_returns_200_unloaded` | 200 `{"status":"unloaded","model_id":...}` |
-| Rien chargé → idempotent | `test_deactivate_when_nothing_loaded_returns_200_idempotent` | 200 `{"status":"unloaded","model_id":...}` |
-| Admin non monté (opt-in absent) | `test_deactivate_not_mounted_without_enable_admin` | 404 (route inexistante) |
-| Manager : modèle chargé → process arrêté | `test_deactivate_loaded_model_stops_process` | `gpu_server.stop()` appelé, état remis à None |
-| Manager : rien chargé → no-op | `test_deactivate_when_nothing_loaded_is_idempotent` | `gpu_server.stop()` non appelé |
+| No Origin header | `test_deactivate_no_origin_returns_403` | 403 `origin_not_allowed` |
+| Model loaded → mocked stop | `test_deactivate_loaded_model_returns_200_unloaded` | 200 `{"status":"unloaded","model_id":...}` |
+| Nothing loaded → idempotent | `test_deactivate_when_nothing_loaded_returns_200_idempotent` | 200 `{"status":"unloaded","model_id":...}` |
+| Admin not mounted (opt-in absent) | `test_deactivate_not_mounted_without_enable_admin` | 404 (route does not exist) |
+| Manager: model loaded → process stopped | `test_deactivate_loaded_model_stops_process` | `gpu_server.stop()` called, state reset to None |
+| Manager: nothing loaded → no-op | `test_deactivate_when_nothing_loaded_is_idempotent` | `gpu_server.stop()` not called |
 
-## Discipline PID
+## PID discipline
 
-`GpuLifecycleManager.deactivate()` appelle `gpu_server.stop(self._proc)` sur le seul
-`Popen` interne qu'il détient. Aucun `pkill`/`pgrep` par nom. PID 2097053 (serving
-de l'utilisateur) et PID 2132405 (llama.cpp actif) n'ont pas été touchés.
+`GpuLifecycleManager.deactivate()` calls `gpu_server.stop(self._proc)` on the only
+internal `Popen` it holds. No `pkill`/`pgrep` by name. PID 2097053 (the user's
+serving) and PID 2132405 (active llama.cpp) were not touched.
 
-## VRAM au moment de la capture
+## VRAM at the time of the capture
 
 ```
 NVIDIA GeForce RTX 3060
@@ -86,5 +88,5 @@ NVIDIA GeForce RTX 3060
   memory.total : 12288 MiB
 ```
 
-Le modèle chargé par l'utilisateur reste présent — aucun process GPU n'a été
-arrêté pendant cette capture.
+The model loaded by the user is still present — no GPU process was
+stopped during this capture.

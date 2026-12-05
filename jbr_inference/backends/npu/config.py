@@ -1,15 +1,15 @@
-"""Configuration du backend NPU — jamais en dur.
+"""NPU backend configuration: never hard-coded.
 
-Pilotée par variables d'environnement (préfixe `JBR_NPU_`), dataclass pur (aucune I/O au
-chargement, hormis la lecture de `os.environ`) — même patron que
-`jbr_inference/backends/gpu/config.py`. Consommée à la fois par
-`jbr_inference/backends/npu/server.py` (le service
-OpenVINO, Windows natif aujourd'hui ou Linux `intel_vpu` demain) et par
-`jbr_inference/backends/npu/adapter.py` (le proxy httpx côté serving, venv de BASE).
+Driven by environment variables (prefix `JBR_NPU_`), pure dataclass (no I/O at
+load time, apart from reading `os.environ`), same pattern as
+`jbr_inference/backends/gpu/config.py`. Consumed both by
+`jbr_inference/backends/npu/server.py` (the
+OpenVINO service, native Windows today or Linux `intel_vpu` tomorrow) and by
+`jbr_inference/backends/npu/adapter.py` (the httpx proxy on the serving side, BASE venv).
 
-`device` est un **vocabulaire fermé** (`NPU|CPU`) : une valeur hors table n'est **jamais** castée
-en silence, elle est
-**WARN + repliée** sur le défaut documenté.
+`device` is a **closed vocabulary** (`NPU|CPU`): a value outside the table is **never** cast
+silently, it is
+**WARN + fallback** to the documented default.
 """
 
 from __future__ import annotations
@@ -21,19 +21,19 @@ from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-#: Vocabulaire fermé du device OpenVINO ciblé — cf. `docs/npu/SPIKE.md` (verdict GO NPU, repli CPU
-#: documenté en filet, contrat inchangé). Toute autre valeur d'env (ex. typo "GPU", "npu"
-#: minuscule) est WARN + repliée sur `_DEFAULT_DEVICE`, jamais propagée telle quelle à
+#: Closed vocabulary of the targeted OpenVINO device; see `docs/npu/SPIKE.md` (GO verdict for
+#: the NPU, CPU fallback documented as a safety net, contract unchanged). Any other env value
+#: (e.g. typo "GPU", lowercase "npu") is WARN + fallback to `_DEFAULT_DEVICE`, never passed as is to
 #: `openvino.Core().compile_model()`.
 VALID_DEVICES = frozenset({"NPU", "CPU"})
 
 _DEFAULT_MODEL_ID = "ner-anonymizer-fr-int8"
 _DEFAULT_MODEL_DIR = "models/weights/ner-anonymizer-fr-int8"
 _DEFAULT_DEVICE = "NPU"
-# Portable par défaut : 127.0.0.1, jamais 0.0.0.0 (cf. jbr_inference/backends/npu/README.md — le
+# Portable by default: 127.0.0.1, never 0.0.0.0 (see jbr_inference/backends/npu/README.md; the
 # bind
-# 0.0.0.0 nécessaire à la couture WSL->Windows est un override explicite JBR_NPU_HOST de
-# la commande de LANCEMENT documentée, jamais un défaut de ce module).
+# 0.0.0.0 needed by the WSL->Windows seam is an explicit JBR_NPU_HOST override of
+# the documented LAUNCH command, never a default of this module).
 _DEFAULT_HOST = "127.0.0.1"
 _DEFAULT_PORT = 8090
 _DEFAULT_SEQ_LEN = 128
@@ -42,14 +42,14 @@ _DEFAULT_TIMEOUT_S = 30.0
 
 @dataclass(frozen=True)
 class NpuBackendConfig:
-    """Configuration résolue du backend NPU (service OpenVINO NER/anonymisation).
+    """Resolved configuration of the NPU backend (OpenVINO NER/anonymisation service).
 
-    - `model_dir`/`device`/`host`/`port`/`seq_len` : consommés par
-      `jbr_inference/backends/npu/server.py` (chargement du modèle, bind du service).
-    - `base_url`/`request_timeout_s` : consommés par `jbr_inference/backends/npu/adapter.py` (le
-    client
-      HTTP qui proxifie vers le service déjà lancé — depuis WSL, `base_url` pointe sur
-      l'IP de la passerelle Windows, jamais `localhost`, cf. `resolve_wsl_gateway_ip`).
+    - `model_dir`/`device`/`host`/`port`/`seq_len`: consumed by
+      `jbr_inference/backends/npu/server.py` (model loading, service bind).
+    - `base_url`/`request_timeout_s`: consumed by `jbr_inference/backends/npu/adapter.py` (the
+    HTTP
+      client that proxies to the already running service; from WSL, `base_url` points to
+      the IP of the Windows gateway, never `localhost`, see `resolve_wsl_gateway_ip`).
     """
 
     model_id: str
@@ -63,7 +63,7 @@ class NpuBackendConfig:
 
     @classmethod
     def from_env(cls) -> NpuBackendConfig:
-        """Résout la config depuis l'environnement (`JBR_NPU_*`), défauts documentés."""
+        """Resolve the config from the environment (`JBR_NPU_*`), with documented defaults."""
         host = os.environ.get("JBR_NPU_HOST", _DEFAULT_HOST)
         port = int(os.environ.get("JBR_NPU_PORT", str(_DEFAULT_PORT)))
         base_url = os.environ.get("JBR_NPU_BASE_URL", f"http://{host}:{port}")
@@ -81,12 +81,12 @@ class NpuBackendConfig:
 
 
 def _validate_device(raw: str) -> str:
-    """Vocabulaire fermé `NPU|CPU` : hors table => WARN + repli sur le défaut (jamais
-    castée en silence)."""
+    """Closed vocabulary `NPU|CPU`: outside the table => WARN + fallback to the default (never
+    cast silently)."""
     if raw not in VALID_DEVICES:
         logger.warning(
-            "jbr_inference.backends.npu.config: JBR_NPU_DEVICE=%r hors vocabulaire fermé %s"
-            " — repli sur %r",
+            "jbr_inference.backends.npu.config: JBR_NPU_DEVICE=%r outside the closed vocabulary %s"
+            " — falling back to %r",
             raw,
             sorted(VALID_DEVICES),
             _DEFAULT_DEVICE,
@@ -96,17 +96,17 @@ def _validate_device(raw: str) -> str:
 
 
 def resolve_wsl_gateway_ip() -> str | None:
-    """Résout l'IP de la passerelle par défaut WSL (`ip route show default`).
+    """Resolve the IP of the WSL default gateway (`ip route show default`).
 
-    C'est l'IP par laquelle WSL joint le service NPU Windows natif (cf. `docs/npu/SPIKE.md` §4 :
-    bind `0.0.0.0` côté Windows, `localhost`/`127.0.0.1` injoignables en NAT WSL2 —
-    mesuré lors de l'étude de faisabilité). Fait un I/O (subprocess) — **jamais** appelée
-    implicitement par
-    `from_env()` : c'est au lanceur (runbook, script de preuve) de l'invoquer
-    explicitement et de positionner `JBR_NPU_HOST`/`JBR_NPU_BASE_URL` avec le résultat,
-    jamais une IP codée en dur (elle est réattribuée par DHCP interne WSL). Renvoie
-    `None` si non résolvable (pas de route par défaut, commande absente, environnement
-    non-WSL sans route par défaut classique...).
+    This is the IP through which WSL reaches the native Windows NPU service (see
+    `docs/npu/SPIKE.md` §4: bind `0.0.0.0` on the Windows side, `localhost`/`127.0.0.1`
+    unreachable under WSL2 NAT, measured during the feasibility study). Performs I/O
+    (subprocess) and is **never** called implicitly by
+    `from_env()`: it is up to the launcher (runbook, proof script) to invoke it
+    explicitly and set `JBR_NPU_HOST`/`JBR_NPU_BASE_URL` with the result,
+    never a hard-coded IP (it is reassigned by WSL's internal DHCP). Returns
+    `None` if it cannot be resolved (no default route, command missing, non-WSL
+    environment without a classic default route...).
     """
     try:
         output = subprocess.run(

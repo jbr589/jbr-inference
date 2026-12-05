@@ -1,29 +1,29 @@
-"""Adaptateur backend GPU — implémente le protocole `Backend`.
+"""GPU backend adapter: implements the `Backend` protocol.
 
-Mode d'intégration RETENU : **proxy HTTP**, jamais l'embarquement direct de
-`llama_cpp`. `LlamaCppGpuBackend` ne dépend que de `httpx` (déjà une dépendance
-de base du projet) et proxifie chaque appel vers un llama.cpp-server (via
-`llama-cpp-python[server]`, cf. `jbr_inference/backends/gpu/server.py`) déjà lancé en
-subprocess séparé, dans le venv dédié `.venv-gpu`. Conséquence structurelle :
-cette classe s'importe sans erreur depuis le venv de BASE (celui de `jbr_inference.serving`,
-de la CI) — elle n'a jamais besoin de `llama_cpp` ni de CUDA au moment de
-l'import, seulement au moment d'un appel réseau réel. C'est ce qui permet à
-`jbr_inference/serving/app.py` de câbler ce backend par défaut sans coupler le venv de base
-à CUDA : hors ligne (CI, pas de serveur GPU démarré), `health()` renvoie
-`False` et le routeur répond 503 `backend_unavailable` — jamais une erreur
-d'import, jamais un couplage venv.
+Integration mode CHOSEN: **HTTP proxy**, never direct embedding of
+`llama_cpp`. `LlamaCppGpuBackend` depends only on `httpx` (already a base
+dependency of the project) and proxies every call to a llama.cpp-server (via
+`llama-cpp-python[server]`, see `jbr_inference/backends/gpu/server.py`) already started in
+a separate subprocess, in the dedicated `.venv-gpu` venv. Structural consequence:
+this class imports without error from the BASE venv (the one of `jbr_inference.serving`,
+and of CI): it never needs `llama_cpp` or CUDA at import time, only at the
+time of a real network call. This is what lets
+`jbr_inference/serving/app.py` wire this backend by default without coupling the base venv
+to CUDA: offline (CI, no GPU server started), `health()` returns
+`False` and the router answers 503 `backend_unavailable`: never an import
+error, never a venv coupling.
 
-`generate_stream` :
-- Ouvre une connexion SSE streamée (`httpx.stream`) vers le llama.cpp-server
-  avec `stream: true` (celui-ci émet nativement du SSE OpenAI-compat).
-- Relay chunk par chunk sans bufferiser : chaque `data: {...}` line est parsée,
-  le `delta.content` en est extrait et yielded au routeur.
-- `data: [DONE]` marque la fin : le générateur s'arrête proprement.
-- Toute `httpx.HTTPError` → `BackendUnavailableError` (panne réseau mid-stream
-  incluse).
+`generate_stream`:
+- Opens a streamed SSE connection (`httpx.stream`) to the llama.cpp-server
+  with `stream: true` (it natively emits OpenAI-compatible SSE).
+- Relays chunk by chunk without buffering: each `data: {...}` line is parsed,
+  its `delta.content` is extracted and yielded to the router.
+- `data: [DONE]` marks the end: the generator stops cleanly.
+- Any `httpx.HTTPError` becomes a `BackendUnavailableError` (including a
+  network failure mid-stream).
 
-Zéro couplage croisé : ce module n'importe et n'importera jamais rien sous
-`jbr_inference/backends/npu/` (vérifié par
+Zero cross-coupling: this module never imports, and never will import, anything under
+`jbr_inference/backends/npu/` (checked by
 `tests/test_gpu_backend.py::test_backends_gpu_never_imports_npu`).
 """
 
@@ -40,10 +40,10 @@ from jbr_inference.serving.backends.base import BackendUnavailableError
 
 
 class LlamaCppGpuBackend:
-    """Backend GPU — proxifie en HTTP vers un llama.cpp-server déjà lancé.
+    """GPU backend: proxies over HTTP to an already running llama.cpp-server.
 
-    Implémente le protocole `Backend` (`jbr_inference/serving/backends/base.py`) : le
-    routeur ne connaît que cette interface, jamais llama.cpp directement.
+    Implements the `Backend` protocol (`jbr_inference/serving/backends/base.py`): the
+    router knows only this interface, never llama.cpp directly.
     """
 
     name = "gpu"
@@ -62,7 +62,7 @@ class LlamaCppGpuBackend:
         )
 
     def health(self) -> bool:
-        """True si le serveur répond sur `/v1/models` — jamais ne lève."""
+        """True if the server answers on `/v1/models`; never raises."""
         try:
             resp = self._client.get("/v1/models")
         except httpx.HTTPError:
@@ -70,7 +70,7 @@ class LlamaCppGpuBackend:
         return resp.status_code == 200
 
     def available_models(self) -> list[str]:
-        """Modèles effectivement servis par CE serveur (introspection réelle)."""
+        """Models actually served by THIS server (real introspection)."""
         try:
             resp = self._client.get("/v1/models")
             resp.raise_for_status()
@@ -83,13 +83,13 @@ class LlamaCppGpuBackend:
     def generate(
         self, *, model: str, messages: list[dict[str, str]], **params: Any
     ) -> dict[str, Any]:
-        """`POST /v1/chat/completions` réel — traduit toute panne réseau en
-        `BackendUnavailableError` (le routeur la mappe en 503 clair, jamais
-        un 500 nu — cf. la défense en profondeur
-        complémentaire côté `jbr_inference/serving/app.py`).
+        """Real `POST /v1/chat/completions`: turns any network failure into
+        `BackendUnavailableError` (the router maps it to a clear 503, never
+        a bare 500; see the complementary defence in depth
+        in `jbr_inference/serving/app.py`).
 
-        Contrat V1 : voie bloquante, strictement inchangée — appelée ssi
-        `stream` est absent ou `False`.
+        V1 contract: blocking path, strictly unchanged; called iff
+        `stream` is absent or `False`.
         """
         payload: dict[str, Any] = {"model": model, "messages": messages}
         if params.get("temperature") is not None:
@@ -110,16 +110,16 @@ class LlamaCppGpuBackend:
     def generate_stream(
         self, *, model: str, messages: list[dict[str, str]], **params: Any
     ) -> Iterator[str]:
-        """Relay SSE streaming depuis le llama.cpp-server (OpenAI-compat natif).
+        """Relay SSE streaming from the llama.cpp-server (natively OpenAI-compatible).
 
-        Ouvre une connexion streamée (`httpx.stream`) avec `stream: true` dans
-        le payload — le serveur émet des `data: {...}` SSE lignes ; on extrait
-        `choices[0].delta.content` et on yield chunk par chunk sans bufferiser.
+        Opens a streamed connection (`httpx.stream`) with `stream: true` in
+        the payload; the server emits SSE `data: {...}` lines, from which we extract
+        `choices[0].delta.content` and yield chunk by chunk without buffering.
 
-        `data: [DONE]` : stop naturel du générateur (le routeur ajoute `[DONE]`
-        côté client SSE).
+        `data: [DONE]`: natural stop of the generator (the router adds `[DONE]`
+        on the SSE client side).
 
-        Toute `httpx.HTTPError` ou panne réseau mid-stream → `BackendUnavailableError`.
+        Any `httpx.HTTPError` or network failure mid-stream becomes a `BackendUnavailableError`.
         """
         payload: dict[str, Any] = {"model": model, "messages": messages, "stream": True}
         if params.get("temperature") is not None:
@@ -144,7 +144,7 @@ class LlamaCppGpuBackend:
                     try:
                         chunk = json.loads(data_str)
                     except json.JSONDecodeError:
-                        # Ligne malformée : on l'ignore (defensive, ne casse pas le flux).
+                        # Malformed line: ignore it (defensive, does not break the stream).
                         continue
                     content = chunk.get("choices", [{}])[0].get("delta", {}).get("content")
                     if content:
@@ -155,9 +155,9 @@ class LlamaCppGpuBackend:
             ) from exc
 
     def run(self, *, model: str, task: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """Le backend GPU ne sert que `chat` (cf. `jbr_inference/models/registry.toml`) — le
-        routeur écarte déjà tout autre `task` avant d'atteindre ce point
-        (`task_not_supported`, 400). Levée défensive si jamais invoqué."""
+        """The GPU backend serves only `chat` (see `jbr_inference/models/registry.toml`); the
+        router already rejects any other `task` before reaching this point
+        (`task_not_supported`, 400). Defensive raise if ever invoked."""
         raise NotImplementedError(
             f"LlamaCppGpuBackend only serves task 'chat' via generate() (got task={task!r})"
         )

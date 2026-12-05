@@ -1,1 +1,1 @@
-"""Espace de noms des adaptateurs de backend (gpu/, npu/) — jamais de couplage croisé entre eux."""
+"""Namespace of the backend adapters (gpu/, npu/): never any cross-coupling between them."""

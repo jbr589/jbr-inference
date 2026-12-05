@@ -1,10 +1,10 @@
-"""Tests hors-ligne du harnais bench — contre le backend fake (déterministe).
+"""Offline tests of the bench harness, against the fake backend (deterministic).
 
-La CI n'exerce jamais un backend réel (GPU/NPU) : ces tests couvrent (a) les
-fonctions pures de mesure/agrégation (`percentiles`, `approx_token_count`,
-`summarize`, `render_markdown`), et (b) le harnais exécuté via
-`fastapi.testclient.TestClient` contre `FakeBackend` — même protocole HTTP
-que la cible réelle, zéro réseau, zéro dépendance GPU/NPU.
+CI never exercises a real backend (GPU/NPU): these tests cover (a) the pure
+measurement/aggregation functions (`percentiles`, `approx_token_count`,
+`summarize`, `render_markdown`), and (b) the harness run through
+`fastapi.testclient.TestClient` against `FakeBackend`: same HTTP protocol
+as the real target, zero network, zero GPU/NPU dependency.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def _client(*, fake_available: bool = True) -> TestClient:
     return TestClient(app)
 
 
-# --- percentiles (pur) ---------------------------------------------------------------
+# --- percentiles (pure) ---------------------------------------------------------------
 
 
 def test_percentiles_empty_returns_zero() -> None:
@@ -52,13 +52,13 @@ def test_percentiles_single_value() -> None:
 
 
 def test_percentiles_five_values_nearest_rank() -> None:
-    # trié : [0.1, 0.2, 0.3, 0.4, 0.5] -> p50 index round(0.5*4)=2 -> 0.3
+    # sorted: [0.1, 0.2, 0.3, 0.4, 0.5] -> p50 index round(0.5*4)=2 -> 0.3
     #                                  -> p95 index round(0.95*4)=4 -> 0.5
     latencies = [0.5, 0.1, 0.3, 0.2, 0.4]
     assert percentiles(latencies) == (0.3, 0.5)
 
 
-# --- approx_token_count (pur, jamais un vrai tokenizer) ------------------------------
+# --- approx_token_count (pure, never a real tokenizer) -------------------------------
 
 
 def test_approx_token_count_empty_string_floors_to_one() -> None:
@@ -70,12 +70,12 @@ def test_approx_token_count_scales_with_length() -> None:
     assert approx_token_count("abcdefgh") == 2  # 8 chars / 4
 
 
-# --- run_chat_bench / run_anonymize_bench contre le fake (TestClient) ----------------
+# --- run_chat_bench / run_anonymize_bench against the fake (TestClient) --------------
 
 
 def test_run_chat_bench_quality_pass_when_expected_substring_present() -> None:
     client = _client()
-    samples = (ChatSample(prompt="Bonjour Paris", expected_substrings=("paris",)),)
+    samples = (ChatSample(prompt="Hello Paris", expected_substrings=("paris",)),)
     result = run_chat_bench(client, target="fake", model_id="fake-chat-7b", samples=samples)
     assert result.status == "ok"
     assert result.n_requests == 1
@@ -89,7 +89,7 @@ def test_run_chat_bench_quality_pass_when_expected_substring_present() -> None:
 
 def test_run_chat_bench_quality_fail_when_expected_substring_absent() -> None:
     client = _client()
-    samples = (ChatSample(prompt="Bonjour", expected_substrings=("motquinexistepas",)),)
+    samples = (ChatSample(prompt="Hello", expected_substrings=("motquinexistepas",)),)
     result = run_chat_bench(client, target="fake", model_id="fake-chat-7b", samples=samples)
     assert result.status == "ok"
     assert result.quality_total == 1
@@ -105,7 +105,7 @@ def test_run_chat_bench_captures_latency_positive() -> None:
 
 def test_run_anonymize_bench_quality_pass_on_known_entities() -> None:
     client = _client()
-    samples = (
+    samples = (  # recorded French sample: the NER model is French-language
         AnonymizeSample(text="Jean vit a Paris", expected_entity_substrings=("Jean", "Paris")),
     )
     result = run_anonymize_bench(client, target="fake", model_id="fake-anonymizer", samples=samples)
@@ -116,7 +116,7 @@ def test_run_anonymize_bench_quality_pass_on_known_entities() -> None:
 
 def test_run_anonymize_bench_quality_fail_when_entity_missing() -> None:
     client = _client()
-    samples = (
+    samples = (  # recorded French sample: the NER model is French-language
         AnonymizeSample(text="Jean vit a Paris", expected_entity_substrings=("EntiteAbsente",)),
     )
     result = run_anonymize_bench(client, target="fake", model_id="fake-anonymizer", samples=samples)
@@ -124,7 +124,7 @@ def test_run_anonymize_bench_quality_fail_when_entity_missing() -> None:
     assert result.quality_total == 1
 
 
-# --- Dégradation propre (backend indisponible) ----------------------------------------
+# --- Clean degradation (unavailable backend) ------------------------------------------
 
 
 def test_run_chat_bench_degrades_on_unavailable_backend_without_crashing() -> None:
@@ -133,7 +133,7 @@ def test_run_chat_bench_degrades_on_unavailable_backend_without_crashing() -> No
     assert result.status == "unavailable"
     assert result.n_errors == result.n_requests
     assert all(c.error == "backend_unavailable" for c in result.captures)
-    # aucune exception levée jusqu'ici = la preuve de la dégradation propre
+    # no exception raised up to here = the proof of the clean degradation
 
 
 def test_run_anonymize_bench_degrades_on_unavailable_backend_without_crashing() -> None:
@@ -143,7 +143,7 @@ def test_run_anonymize_bench_degrades_on_unavailable_backend_without_crashing() 
     assert result.n_errors == result.n_requests
 
 
-# --- run_bench (orchestration, cibles indépendantes) -----------------------------------
+# --- run_bench (orchestration, independent targets) ------------------------------------
 
 
 def test_run_bench_wires_fake_target_chat_and_anonymize() -> None:
@@ -161,7 +161,7 @@ def test_run_bench_empty_targets_returns_empty_list() -> None:
     assert run_bench(client, config) == []
 
 
-# --- summarize (agrégation pure) --------------------------------------------------------
+# --- summarize (pure aggregation) -------------------------------------------------------
 
 
 def test_summarize_chat_computes_approx_throughput() -> None:
@@ -195,7 +195,7 @@ def test_summarize_anonymize_computes_requests_per_s() -> None:
         )
     summary = summarize(result)
     assert summary["n_requests"] == 2
-    assert summary["throughput_requests_per_s"] == 2.0  # 2 requêtes / 1.0 s total
+    assert summary["throughput_requests_per_s"] == 2.0  # 2 requests / 1.0 s total
 
 
 def test_summarize_unavailable_target_has_zero_quality_total() -> None:
@@ -218,21 +218,21 @@ def test_summarize_unavailable_target_has_zero_quality_total() -> None:
     summary = summarize(result)
     assert summary["status"] == "unavailable"
     assert summary["quality_total"] == 0
-    # aucune latence "ok" -> pas de division par zéro
+    # no "ok" latency -> no division by zero
     assert summary["throughput_requests_per_s"] == 0.0
 
 
-# --- render_markdown + write_report (rapport committable) -------------------------------
+# --- render_markdown + write_report (committable report) --------------------------------
 
 
 def test_render_markdown_contains_methodology_and_table() -> None:
     client = _client()
     results = run_bench(client, BenchConfig(targets=("fake",)))
     report = render_markdown(results, generated_at="2026-01-01T00:00:00+00:00")
-    assert "Méthodologie" in report
-    assert "honnête" in report or "Honnêteté" in report
+    assert "Methodology" in report
+    assert "honest" in report or "Honesty" in report
     assert "fake" in report
-    assert "Sorties brutes capturées" in report
+    assert "Captured raw outputs" in report
 
 
 def test_write_report_writes_valid_json_and_markdown(tmp_path: Path) -> None:
@@ -249,6 +249,6 @@ def test_write_report_writes_valid_json_and_markdown(tmp_path: Path) -> None:
     assert len(payload["results"]) == 2
     for entry in payload["results"]:
         assert "captures" in entry
-        assert entry["captures"]  # au moins une capture brute, pas un résumé vide
+        assert entry["captures"]  # at least one raw capture, not an empty summary
 
     assert "Bench NPU vs GPU" in md_path.read_text()

@@ -1,28 +1,28 @@
-"""App ASGI — câble le routeur sur l'API OpenAI-compatible.
+"""ASGI app — wires the router onto the OpenAI-compatible API.
 
-`create_app()` est une factory : les tests injectent un registre/des backends
-de test (ex. `FakeBackend(available=False)` pour exercer la dégradation) sans
-dépendre du registre par défaut ni d'un process réseau. `app` (module-level)
-est l'instance réelle, servie par `uvicorn jbr_inference.serving.app:app` en local/CI.
+`create_app()` is a factory: tests inject a test registry/test backends
+(e.g. `FakeBackend(available=False)` to exercise degradation) without
+depending on the default registry or on a network process. `app` (module-level)
+is the real instance, served by `uvicorn jbr_inference.serving.app:app` locally/in CI.
 
-Surface de management :
-- CORS restreint à toute origine loopback quel que soit le port
-  (`allow_origin_regex`), jamais `*` ni liste de ports figée.
-- Router admin monté UNIQUEMENT si `JBR_INFERENCE_ENABLE_ADMIN=1` (vocabulaire
-  fermé — seule la valeur exacte `"1"` active ; WARN+écarte sinon).
-- Garde Origin fail-closed sur toutes les routes /admin/*.
-- Bind loopback documenté : le serving doit écouter `127.0.0.1` (jamais
-  `0.0.0.0` en V1).
+Management surface:
+- CORS restricted to any loopback origin whatever the port
+  (`allow_origin_regex`), never `*` nor a fixed list of ports.
+- Admin router mounted ONLY if `JBR_INFERENCE_ENABLE_ADMIN=1` (closed
+  vocabulary — only the exact value `"1"` enables it; WARN and discard otherwise).
+- Fail-closed Origin guard on every /admin/* route.
+- Documented loopback bind: the service must listen on `127.0.0.1` (never
+  `0.0.0.0` in V1).
 
-Streaming SSE :
-- `POST /v1/chat/completions` avec `stream:true` ⇒ `StreamingResponse`
-  (`text/event-stream`), chunks OpenAI `chat.completion.chunk`, terminé par
+SSE streaming:
+- `POST /v1/chat/completions` with `stream:true` => `StreamingResponse`
+  (`text/event-stream`), OpenAI `chat.completion.chunk` chunks, terminated by
   `data: [DONE]`.
-- `stream:false`/absent ⇒ voie bloquante V1 **strictement inchangée**.
-- La garde CORS et l'exception_handler catch-all restent valables pour le flux.
-  Note : les exception_handlers FastAPI ne catchent PAS les exceptions levées
-  depuis un générateur `StreamingResponse` (le flux a déjà commencé) — les
-  erreurs mid-stream sont traitées en-flux dans `router.chat_stream()`.
+- `stream:false`/absent => V1 blocking path, **strictly unchanged**.
+- The CORS guard and the catch-all exception_handler remain valid for the stream.
+  Note: FastAPI exception_handlers do NOT catch exceptions raised
+  from a `StreamingResponse` generator (the stream has already started) —
+  mid-stream errors are handled in-stream in `router.chat_stream()`.
 """
 
 from __future__ import annotations
@@ -51,26 +51,26 @@ from jbr_inference.serving.schemas import (
 
 logger = logging.getLogger(__name__)
 
-# Valeur exacte qui active le router admin (vocabulaire fermé).
-# Toute autre valeur (absent, vide, "0", "true", …) ⇒ admin non monté + WARN.
+# Exact value that enables the admin router (closed vocabulary).
+# Any other value (unset, empty, "0", "true", …) => admin not mounted + WARN.
 _ADMIN_ENABLE_VALUE = "1"
 
 
 def _resolve_enable_admin(env_value: str | None) -> bool:
-    """Résout la valeur de `JBR_INFERENCE_ENABLE_ADMIN` (vocabulaire fermé).
+    """Resolve the value of `JBR_INFERENCE_ENABLE_ADMIN` (closed vocabulary).
 
-    Seule la valeur exacte `"1"` active le router admin. Toute autre valeur
-    (absent, vide, "0", autre) ⇒ False + WARN si valeur non vide et ≠ "1"
-    (WARN+écarte, jamais de cast silencieux).
+    Only the exact value `"1"` enables the admin router. Any other value
+    (unset, empty, "0", other) => False, with a WARN if the value is non-empty and != "1"
+    (WARN and discard, never a silent cast).
     """
     if env_value is None or env_value == "":
         return False
     if env_value == _ADMIN_ENABLE_VALUE:
         return True
-    # Valeur présente mais hors vocab fermé : WARN + écarte (jamais cast silencieux).
+    # Value present but outside the closed vocabulary: WARN and discard (never a silent cast).
     logger.warning(
-        'JBR_INFERENCE_ENABLE_ADMIN=%r est hors vocab fermé (seule "1" active l\'admin) '
-        "— router admin NON monté.",
+        'JBR_INFERENCE_ENABLE_ADMIN=%r is outside the closed vocabulary (only "1" enables admin) '
+        "— admin router NOT mounted.",
         env_value,
     )
     return False
@@ -82,23 +82,23 @@ def create_app(
     backends: dict[str, Backend] | None = None,
     enable_admin: bool | None = None,
 ) -> FastAPI:
-    """Construit l'app ASGI.
+    """Build the ASGI app.
 
-    Par défaut : registre `jbr_inference/models/registry.toml` + backend `fake` + backend
-    `gpu` (`LlamaCppGpuBackend`) + backend `npu` (`OpenVinoNpuBackend`), les
-    deux en proxy HTTP qui n'importent jamais `llama_cpp`/`openvino` : les
-    câbler ici ne couple PAS le venv de base à CUDA/OpenVINO (cf.
+    By default: the `jbr_inference/models/registry.toml` registry + the `fake` backend + the
+    `gpu` backend (`LlamaCppGpuBackend`) + the `npu` backend (`OpenVinoNpuBackend`), both
+    HTTP proxies that never import `llama_cpp`/`openvino`: wiring
+    them here does NOT couple the base venv to CUDA/OpenVINO (see
     `jbr_inference/backends/gpu/adapter.py`, `jbr_inference/backends/npu/adapter.py`).
-    Tant qu'un serveur GPU/NPU réel n'est pas lancé (cf.
+    As long as no real GPU/NPU server is running (see
     `jbr_inference/backends/gpu/README.md`,
-    `jbr_inference/backends/npu/README.md`), `health()` renvoie `False` et les modèles
-    correspondants du registre répondent 503 `backend_unavailable` —
-    comportement attendu en CI/hors-ligne (cf. `router.py`), jamais une erreur
-    d'import, jamais un couplage venv.
+    `jbr_inference/backends/npu/README.md`), `health()` returns `False` and the matching
+    registry models answer 503 `backend_unavailable` —
+    expected behaviour in CI/offline (see `router.py`), never an import
+    error, never a venv coupling.
 
-    `enable_admin` : si None, résolu depuis `JBR_INFERENCE_ENABLE_ADMIN` (vocab
-    fermé, seule "1" active). Passer True/False directement permet aux tests
-    d'injecter la valeur sans passer par l'environnement.
+    `enable_admin`: if None, resolved from `JBR_INFERENCE_ENABLE_ADMIN` (closed
+    vocabulary, only "1" enables). Passing True/False directly lets tests
+    inject the value without going through the environment.
     """
     resolved_registry = registry if registry is not None else ModelRegistry.load()
     resolved_backends: dict[str, Backend] = (
@@ -108,20 +108,20 @@ def create_app(
     )
     router = Router(registry=resolved_registry, backends=resolved_backends)
 
-    # Résolution opt-in admin (vocabulaire fermé).
+    # Admin opt-in resolution (closed vocabulary).
     if enable_admin is None:
         enable_admin = _resolve_enable_admin(os.environ.get("JBR_INFERENCE_ENABLE_ADMIN"))
 
-    fastapi_app = FastAPI(title="jbr-inference serving", version="0.1.1")
+    fastapi_app = FastAPI(title="jbr-inference serving", version="0.1.2")
     fastapi_app.state.router = router
 
     # --- CORS loopback ---
-    # Accepte toute origine loopback quel que soit le port — jamais `*` ni liste figée.
-    # Un client web local peut tourner sur n'importe quel port (3000, 5173, etc.).
-    # Cohérent avec la garde Origin ci-dessous (mêmes origines acceptées).
-    # Note : les headers CORS (Access-Control-Allow-Origin, etc.) sont aussi
-    # émis sur les réponses StreamingResponse — le middleware CORSMiddleware de
-    # Starlette les ajoute avant que le corps ne commence à streamer.
+    # Accepts any loopback origin whatever the port — never `*` nor a fixed list.
+    # A local web client can run on any port (3000, 5173, etc.).
+    # Consistent with the Origin guard below (same origins accepted).
+    # Note: the CORS headers (Access-Control-Allow-Origin, etc.) are also
+    # emitted on StreamingResponse responses — Starlette's CORSMiddleware
+    # adds them before the body starts to stream.
     fastapi_app.add_middleware(
         CORSMiddleware,
         allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
@@ -130,9 +130,9 @@ def create_app(
         allow_headers=["*"],
     )
 
-    # --- Garde Origin fail-closed pour /admin/* ---
-    # Middleware pur Python appliqué AVANT toute I/O sur les routes admin.
-    # Requête sans Origin ou avec Origin non-loopback → 403 (jamais 500 nu).
+    # --- Fail-closed Origin guard for /admin/* ---
+    # Pure-Python middleware applied BEFORE any I/O on the admin routes.
+    # Request without Origin or with a non-loopback Origin → 403 (never a bare 500).
     @fastapi_app.middleware("http")
     async def _origin_guard(request: Request, call_next):  # type: ignore[no-untyped-def]
         if request.url.path.startswith("/admin/"):
@@ -143,7 +143,7 @@ def create_app(
                     content={
                         "error": {
                             "message": (
-                                "Accès refusé : l'en-tête Origin est absent ou "
+                                "Access denied: the Origin header is missing or "
                                 "non-loopback (fail-closed)."
                             ),
                             "type": "forbidden",
@@ -159,22 +159,22 @@ def create_app(
 
     @fastapi_app.exception_handler(Exception)
     async def _unhandled_exception_handler(_: Request, exc: Exception) -> JSONResponse:
-        """Défense en profondeur.
+        """Defence in depth.
 
-        `ServingError` couvre les échecs anticipés (404/400/503), mais un
-        backend réel peut lever une exception brute non anticipée
-        (ex. `httpx.ConnectError`, timeout réseau...) qui ne passe jamais par
-        `jbr_inference/serving/errors.py`. Sans ce handler, Starlette renvoie un
-        500 "nu" (hors de l'enveloppe `{"error": {...}}` du contrat). Ce catch-all
-        garantit qu'AUCUNE exception ne quitte l'app sans l'enveloppe — le
-        code générique `internal_error` signale explicitement qu'il s'agit
-        d'un cas non spécifiquement mappé (à défaut d'un `ServingError` plus
-        précis levé par le point d'origine).
+        `ServingError` covers anticipated failures (404/400/503), but a real
+        backend can raise an unanticipated raw exception
+        (e.g. `httpx.ConnectError`, network timeout...) that never goes through
+        `jbr_inference/serving/errors.py`. Without this handler, Starlette returns a
+        "bare" 500 (outside the contract's `{"error": {...}}` envelope). This catch-all
+        guarantees that NO exception leaves the app without the envelope — the
+        generic `internal_error` code explicitly signals a case that is not
+        specifically mapped (in the absence of a more precise `ServingError`
+        raised at the point of origin).
 
-        Note : les erreurs mid-stream (après que `StreamingResponse` a
-        commencé d'émettre) NE passent PAS par ce handler (le flux HTTP a déjà
-        démarré, les headers 200 sont partis). Ces erreurs sont gérées en-flux
-        par `router.chat_stream()` (event SSE d'erreur JSON + arrêt propre).
+        Note: mid-stream errors (after `StreamingResponse` has
+        started emitting) do NOT go through this handler (the HTTP stream has already
+        started, the 200 headers are gone). These errors are handled in-stream
+        by `router.chat_stream()` (JSON error SSE event + clean stop).
         """
         return JSONResponse(
             status_code=500,
@@ -193,34 +193,34 @@ def create_app(
 
     @fastapi_app.post("/v1/chat/completions", response_model=None)
     def chat_completions(req: ChatCompletionRequest) -> Response:
-        """Bifurcation stream/non-stream.
+        """Stream/non-stream fork.
 
-        `stream:true` -> `StreamingResponse(text/event-stream)` de chunks SSE.
-        `stream:false`/absent -> reponse bloquante V1 (inchangee).
+        `stream:true` -> `StreamingResponse(text/event-stream)` of SSE chunks.
+        `stream:false`/absent -> V1 blocking response (unchanged).
 
-        `response_model=None` : FastAPI ne peut pas valider le type de retour
-        d'une `StreamingResponse` via Pydantic. Le contrat est exerce par les
+        `response_model=None`: FastAPI cannot validate the return type
+        of a `StreamingResponse` via Pydantic. The contract is exercised by the
         tests (`test_streaming.py`, `test_api.py`).
 
-        IMPORTANT — ordre des operations pour le chemin stream:true :
-        1. `validate_chat_stream()` est appele ICI, dans le scope du handler
-           de route (avant que le status 200 ne soit emis). Toute `ServingError`
-           levee (model_not_found 404, backend_unavailable 503) est traitee par
-           le handler d'exception FastAPI et retourne le bon code HTTP.
-        2. Seulement si la validation reussit, `StreamingResponse` est cree avec
-           `chat_stream_from_resolved()` — les erreurs mid-stream (apres le
-           premier yield) sont alors gerees en-flux (event SSE d'erreur JSON).
+        IMPORTANT — order of operations for the stream:true path:
+        1. `validate_chat_stream()` is called HERE, within the route handler's
+           scope (before the 200 status is emitted). Any `ServingError`
+           raised (model_not_found 404, backend_unavailable 503) is handled by the
+           FastAPI exception handler and returns the right HTTP code.
+        2. Only if validation succeeds, `StreamingResponse` is created with
+           `chat_stream_from_resolved()` — mid-stream errors (after the
+           first yield) are then handled in-stream (JSON error SSE event).
         """
         if req.stream:
-            # Validation eagre : leve ServingError avant le debut du flux.
+            # Eager validation: raises ServingError before the stream begins.
             entry, backend = router.validate_chat_stream(req)
             return StreamingResponse(
                 router.chat_stream_from_resolved(req, entry, backend),
                 media_type="text/event-stream",
                 headers={
-                    # Desactive la mise en cache cote client/proxy.
+                    # Disables caching on the client/proxy side.
                     "Cache-Control": "no-cache",
-                    # Signale le type de contenu SSE a tout proxy intermediaire.
+                    # Signals the SSE content type to any intermediate proxy.
                     "X-Accel-Buffering": "no",
                 },
             )
@@ -230,7 +230,7 @@ def create_app(
     def anonymize(req: AnonymizeRequest) -> AnonymizeResponse:
         return router.anonymize(req)
 
-    # --- Router admin (opt-in défaut OFF) ---
+    # --- Admin router (opt-in, default OFF) ---
     if enable_admin:
         from jbr_inference.backends.gpu.config import GpuBackendConfig
         from jbr_inference.backends.gpu.lifecycle import GpuLifecycleManager
@@ -241,11 +241,13 @@ def create_app(
         fastapi_app.state.manager = manager
         admin_router = build_admin_router(manager)
         fastapi_app.include_router(admin_router, prefix="/admin")
-        logger.info("jbr_inference.serving.app: router admin monté (JBR_INFERENCE_ENABLE_ADMIN=1)")
+        logger.info(
+            "jbr_inference.serving.app: admin router mounted (JBR_INFERENCE_ENABLE_ADMIN=1)"
+        )
     else:
         fastapi_app.state.manager = None
         logger.info(
-            "jbr_inference.serving.app: router admin non monté (JBR_INFERENCE_ENABLE_ADMIN≠1)"
+            "jbr_inference.serving.app: admin router not mounted (JBR_INFERENCE_ENABLE_ADMIN≠1)"
         )
 
     return fastapi_app

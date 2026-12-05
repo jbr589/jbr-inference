@@ -1,12 +1,12 @@
-"""Logique pure de l'inférence NER/anonymisation.
+"""Pure logic of NER/anonymisation inference.
 
-AUCUNE dépendance à `openvino`/`tokenizers`/`numpy` : ce module s'importe et se teste
-depuis le venv de BASE (`tests/test_npu_backend.py`), sans installer l'extra `[npu]`. Le
-glue OpenVINO/tokenizers (chargement du modèle, tenseurs numpy, HTTP) vit dans
-`jbr_inference/backends/npu/server.py`, qui appelle ces fonctions pures pour le pré/post-traitement
+NO dependency on `openvino`/`tokenizers`/`numpy`: this module imports and is tested
+from the BASE venv (`tests/test_npu_backend.py`), without installing the `[npu]` extra. The
+OpenVINO/tokenizers glue (model loading, numpy tensors, HTTP) lives in
+`jbr_inference/backends/npu/server.py`, which calls these pure functions for pre/post-processing
 —
-c'est ce qui rend l'algorithme (padding, regroupement de spans, anonymisation) testable
-sans matériel NPU ni même sans l'extra `[npu]` installé.
+this is what makes the algorithm (padding, span grouping, anonymisation) testable
+without NPU hardware or even without the `[npu]` extra installed.
 """
 
 from __future__ import annotations
@@ -16,8 +16,8 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class TokenPrediction:
-    """Un token avec son label NER prédit et son span de caractères d'origine dans le
-    texte source (`(0, 0)` pour les tokens spéciaux/de padding, convention `tokenizers`)."""
+    """A token with its predicted NER label and its original character span in the
+    source text (`(0, 0)` for special/padding tokens, `tokenizers` convention)."""
 
     label: str
     start: int
@@ -25,12 +25,12 @@ class TokenPrediction:
 
 
 def pad_or_truncate(ids: list[int], *, seq_len: int, pad_id: int) -> list[int]:
-    """Force `ids` à exactement `seq_len` éléments.
+    """Force `ids` to exactly `seq_len` elements.
 
-    Filet défensif : le NPU ne compile que
-    des shapes statiques, jamais une longueur variable. Le tokenizer (`enable_padding`/
-    `enable_truncation`, cf. `server.py`) applique déjà ceci en amont ; cette fonction
-    reste le dernier rempart, jamais contournée avant l'inférence.
+    Defensive safety net: the NPU compiles only
+    static shapes, never a variable length. The tokenizer (`enable_padding`/
+    `enable_truncation`, see `server.py`) already applies this upstream; this function
+    remains the last line of defence, never bypassed before inference.
     """
     if len(ids) >= seq_len:
         return ids[:seq_len]
@@ -38,8 +38,8 @@ def pad_or_truncate(ids: list[int], *, seq_len: int, pad_id: int) -> list[int]:
 
 
 def build_attention_mask(real_length: int, *, seq_len: int) -> list[int]:
-    """Masque d'attention pour `real_length` tokens réels sur une shape figée `seq_len`
-    (le reste est du padding, masqué à 0)."""
+    """Attention mask for `real_length` real tokens on a frozen `seq_len` shape
+    (the rest is padding, masked to 0)."""
     real = max(0, min(real_length, seq_len))
     return [1] * real + [0] * (seq_len - real)
 
@@ -47,20 +47,20 @@ def build_attention_mask(real_length: int, *, seq_len: int) -> list[int]:
 def extract_entities(
     predictions: list[TokenPrediction], *, text: str, outside_label: str = "O"
 ) -> list[dict[str, object]]:
-    """Regroupe les tokens consécutifs portant le même label NER en entités
-    `{text, label, start, end}` (offsets caractères dans `text`).
+    """Group consecutive tokens carrying the same NER label into entities
+    `{text, label, start, end}` (character offsets in `text`).
 
-    Ignore les tokens spéciaux/de padding (span `(0, 0)`) et le label `outside_label`.
-    Schéma **IO** du modèle retenu (labels `I-PER`/`I-LOC`/`I-ORG`/`I-MISC`, sans
-    distinction `B-`/`I-` de début d'entité) : deux entités adjacentes de MÊME type
-    fusionnent en une seule span — limite connue et documentée du modèle
-    (`jbr_inference/backends/npu/README.md`), pas un bug de cette fonction.
+    Ignores special/padding tokens (span `(0, 0)`) and the `outside_label` label.
+    **IO** scheme of the chosen model (labels `I-PER`/`I-LOC`/`I-ORG`/`I-MISC`, with no
+    `B-`/`I-` distinction for the start of an entity): two adjacent entities of the SAME type
+    merge into a single span, a known and documented limit of the model
+    (`jbr_inference/backends/npu/README.md`), not a bug of this function.
 
-    Le premier sous-mot d'une entité porte, chez ce tokenizer SentencePiece (marqueur
-    `▁`), un offset qui inclut l'espace précédent (ex. `(12, 24)` pour `" Jean Dupont"`) —
-    `_span` recadre le span sur `text.strip()` pour ne jamais renvoyer d'espace en tête
-    (l'anonymisation, cf. `anonymize_text`, reste ainsi cohérente avec la ponctuation
-    d'origine).
+    The first subword of an entity carries, with this SentencePiece tokenizer (marker
+    `▁`), an offset that includes the preceding space (e.g. `(12, 24)` for `" Jean Dupont"`);
+    `_span` trims the span to `text.strip()` so as never to return a leading space
+    (anonymisation, see `anonymize_text`, thus stays consistent with the original
+    punctuation).
     """
     entities: list[dict[str, object]] = []
     label: str | None = None
@@ -92,10 +92,10 @@ def extract_entities(
 
 
 def anonymize_text(text: str, entities: list[dict[str, object]]) -> str:
-    """Remplace chaque span d'entité par `[LABEL]`.
+    """Replace each entity span with `[LABEL]`.
 
-    Applique les remplacements de la fin vers le début du texte pour que les offsets des
-    spans non encore traités restent valides pendant la construction.
+    Applies the replacements from the end of the text towards the start so that the offsets of
+    the spans not yet processed stay valid during construction.
     """
     result = text
     for entity in sorted(entities, key=lambda e: int(e["start"]), reverse=True):

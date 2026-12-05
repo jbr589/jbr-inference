@@ -1,4 +1,4 @@
-"""Test de fumée : le paquet `jbr_inference` s'importe et pytest tourne."""
+"""Smoke test: the `jbr_inference` package imports and pytest runs."""
 
 import jbr_inference.serving as serving
 

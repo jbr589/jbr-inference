@@ -1,1 +1,1 @@
-"""Adaptateur backend NPU : encodeur NER/anonymisation OpenVINO, portable Linux."""
+"""NPU backend adapter: OpenVINO NER/anonymisation encoder, portable to Linux."""

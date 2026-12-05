@@ -1,25 +1,25 @@
-"""Service HTTP portable de l'encodeur NER/anonymisation OpenVINO.
+"""Portable HTTP service of the OpenVINO NER/anonymisation encoder.
 
-**Stdlib PUR côté HTTP** (`http.server`) : ni FastAPI ni httpx dans ce module — le
-runtime NPU (Windows natif aujourd'hui, Linux `intel_vpu` demain) ne doit dépendre QUE de
-`openvino` + `tokenizers` (jamais `torch`/`transformers` au runtime, cf.
-`jbr_inference/backends/npu/README.md`), pour rester un `pip install` minimal sur une machine cible
-sans toolchain de dev Python lourde. `openvino`/`tokenizers`/`numpy` ne sont importés
-QUE dans `OpenVinoNerEncoder` (chargement paresseux) — ce module s'importe donc pour ses
-tests de routage HTTP (`tests/test_npu_backend.py`) sans que ces paquets soient installés.
+**PURE stdlib on the HTTP side** (`http.server`): neither FastAPI nor httpx in this module. The
+NPU runtime (native Windows today, Linux `intel_vpu` tomorrow) must depend ONLY on
+`openvino` + `tokenizers` (never `torch`/`transformers` at runtime, see
+`jbr_inference/backends/npu/README.md`), so as to remain a minimal `pip install` on a target machine
+without a heavy Python dev toolchain. `openvino`/`tokenizers`/`numpy` are imported
+ONLY in `OpenVinoNerEncoder` (lazy loading), so this module imports for its
+HTTP routing tests (`tests/test_npu_backend.py`) without those packages installed.
 
-**Portabilité Linux DURE** : aucune API Windows-only. `pathlib.Path` pour tout chemin,
-host/port/device/dossier modèle exclusivement via `NpuBackendConfig` (jamais en dur).
-Le bind `0.0.0.0` nécessaire à la couture WSL->Windows (cf. `docs/npu/SPIKE.md` §4) est un
-override explicite `JBR_NPU_HOST=0.0.0.0` de la commande de LANCEMENT documentée
-(`jbr_inference/backends/npu/README.md`) — jamais un défaut de ce module (défaut portable
-`127.0.0.1`, cf. `jbr_inference/backends/npu/config.py`).
+**HARD Linux portability**: no Windows-only API. `pathlib.Path` for every path,
+host/port/device/model directory exclusively via `NpuBackendConfig` (never hard-coded).
+The `0.0.0.0` bind needed by the WSL->Windows seam (see `docs/npu/SPIKE.md` §4) is an
+explicit `JBR_NPU_HOST=0.0.0.0` override of the documented LAUNCH command
+(`jbr_inference/backends/npu/README.md`), never a default of this module (portable default
+`127.0.0.1`, see `jbr_inference/backends/npu/config.py`).
 
-Lancement (portable) :
+Launch (portable):
     python -m jbr_inference.backends.npu.server
-ou directement (le shim `sys.path` ci-dessous rend aussi ceci possible — utile pour
-l'interop Windows où le lancement se fait via `powershell.exe` sur un chemin de fichier
-direct plutôt qu'un module) :
+or directly (the `sys.path` shim below makes this possible too, useful for
+Windows interop where the launch goes through `powershell.exe` on a direct
+file path rather than a module):
     python jbr_inference/backends/npu/server.py
 """
 
@@ -31,11 +31,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Protocol
 
-# Shim portable (aucune API Windows-only) : permet `python jbr_inference/backends/npu/server.py`
-# (chemin direct) en plus de `python -m jbr_inference.backends.npu.server` — insère la racine du
-# repo
-# (parent du paquet `jbr_inference`) dans sys.path avant les imports internes, pour que
-# `from jbr_inference.backends.npu... import ...` résolve quel que soit le mode d'invocation.
+# Portable shim (no Windows-only API): allows `python jbr_inference/backends/npu/server.py`
+# (direct path) in addition to `python -m jbr_inference.backends.npu.server`; inserts the repo
+# root
+# (parent of the `jbr_inference` package) into sys.path before the internal imports, so that
+# `from jbr_inference.backends.npu... import ...` resolves whatever the invocation mode.
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
@@ -49,8 +49,8 @@ from jbr_inference.backends.npu.inference import (  # noqa: E402
 
 
 class NerEncoder(Protocol):
-    """Interface minimale attendue par `_make_handler` — permet de tester le routage
-    HTTP (`tests/test_npu_backend.py`) avec un encodeur factice, sans OpenVINO."""
+    """Minimal interface expected by `_make_handler`; lets the HTTP routing be tested
+    (`tests/test_npu_backend.py`) with a dummy encoder, without OpenVINO."""
 
     @property
     def device(self) -> str: ...
@@ -62,13 +62,13 @@ class NerEncoder(Protocol):
 
 
 class OpenVinoNerEncoder:
-    """Charge le modèle OpenVINO + le tokenizer une fois, sert l'inférence réelle.
+    """Load the OpenVINO model + the tokenizer once, serve real inference.
 
-    Device demandé explicitement (jamais `"AUTO"`) — cf. `docs/npu/SPIKE.md` §3 : OpenVINO ne
-    redirige jamais silencieusement un device explicite, soit il compile et exécute sur
-    CE device, soit l'appel lève une exception. Le `device` effectif renvoyé par
-    `/health` est donc bien celui réellement utilisé, jamais une valeur affichée sans
-    garantie.
+    Device requested explicitly (never `"AUTO"`); see `docs/npu/SPIKE.md` §3: OpenVINO never
+    silently redirects an explicit device, either it compiles and runs on
+    THAT device, or the call raises an exception. The effective `device` returned by
+    `/health` is therefore indeed the one actually used, never a value displayed without
+    a guarantee.
     """
 
     def __init__(self, config: NpuBackendConfig) -> None:
@@ -82,13 +82,13 @@ class OpenVinoNerEncoder:
         available = core.available_devices
         if config.device not in available:
             raise RuntimeError(
-                f"device {config.device!r} absent de core.available_devices={available!r} "
+                f"device {config.device!r} not in core.available_devices={available!r} "
                 f"(model_dir={model_dir})"
             )
         model = core.read_model(str(model_dir / "openvino_model.xml"))
-        # Le modèle est déjà exporté avec une shape statique [1, seq_len] par
-        # jbr_inference/backends/npu/convert_model.py — reshape défensif idempotent
-        # (jamais de shape dynamique côté NPU, même par accident).
+        # The model is already exported with a static shape [1, seq_len] by
+        # jbr_inference/backends/npu/convert_model.py; defensive idempotent reshape
+        # (never a dynamic shape on the NPU side, even by accident).
         model.reshape({"input_ids": [1, config.seq_len], "attention_mask": [1, config.seq_len]})
         self._compiled = core.compile_model(model, config.device)
 
@@ -116,8 +116,8 @@ class OpenVinoNerEncoder:
         import numpy as np
 
         encoding = self._tokenizer.encode(text)
-        # pad_or_truncate reste le filet défensif final
-        # même si enable_padding/enable_truncation ci-dessus l'appliquent déjà en amont.
+        # pad_or_truncate remains the final defensive safety net
+        # even though enable_padding/enable_truncation above already apply it upstream.
         input_ids = pad_or_truncate(
             list(encoding.ids), seq_len=self._config.seq_len, pad_id=self._pad_id
         )
@@ -146,8 +146,8 @@ class OpenVinoNerEncoder:
 
 
 def _make_handler(encoder: NerEncoder) -> type[BaseHTTPRequestHandler]:
-    """Construit la classe `Handler` fermée sur `encoder` (réel ou factice, cf.
-    `NerEncoder` — c'est ce qui permet de tester ce routage HTTP hors-ligne)."""
+    """Build the `Handler` class closed over `encoder` (real or dummy, see
+    `NerEncoder`; this is what lets this HTTP routing be tested offline)."""
 
     class Handler(BaseHTTPRequestHandler):
         def _write_json(self, status: int, payload: dict[str, object]) -> None:
@@ -187,15 +187,15 @@ def _make_handler(encoder: NerEncoder) -> type[BaseHTTPRequestHandler]:
             self._write_json(200, encoder.anonymize(text))
 
         def log_message(self, format: str, *args: object) -> None:
-            # Log minimal sur stderr (pas de fichier — portable WSL/Windows/Linux)
-            # plutôt que le format par défaut de BaseHTTPRequestHandler.
+            # Minimal log on stderr (no file, portable across WSL/Windows/Linux)
+            # rather than the default format of BaseHTTPRequestHandler.
             sys.stderr.write(f"[npu-server] {self.address_string()} - {format % args}\n")
 
     return Handler
 
 
 def serve(config: NpuBackendConfig, *, encoder: NerEncoder | None = None) -> None:
-    """Charge le modèle (sauf `encoder` déjà fourni — tests) et sert jusqu'à interruption."""
+    """Load the model (unless `encoder` is already provided: tests) and serve until interrupted."""
     resolved_encoder = encoder if encoder is not None else OpenVinoNerEncoder(config)
     handler = _make_handler(resolved_encoder)
     httpd = ThreadingHTTPServer((config.host, config.port), handler)

@@ -1,38 +1,38 @@
-# jbr_inference/backends/gpu/ — llama.cpp-server (CUDA) derrière l'API commune
+# jbr_inference/backends/gpu/ — llama.cpp-server (CUDA) behind the common API
 
-Adaptateur backend GPU : sert le modèle `qwen2.5-7b-instruct-q4km`
-(registre `jbr_inference/models/registry.toml`) via un llama.cpp-server CUDA, proxifié en
-HTTP par `LlamaCppGpuBackend` (`adapter.py`) — le protocole `Backend`
-(`jbr_inference/serving/backends/base.py`), rien d'autre.
+GPU backend adapter: serves the `qwen2.5-7b-instruct-q4km` model
+(registry `jbr_inference/models/registry.toml`) through a CUDA llama.cpp-server, proxied over
+HTTP by `LlamaCppGpuBackend` (`adapter.py`) — the `Backend` protocol
+(`jbr_inference/serving/backends/base.py`), nothing else.
 
-## Mode d'intégration retenu : proxy HTTP vers un serveur managé en subprocess
+## Integration mode chosen: HTTP proxy to a server managed as a subprocess
 
-Deux options possibles : **proxy** vers un serveur externe,
-ou **embarquement** direct de `llama_cpp` dans l'adaptateur. Choix retenu :
-**proxy**. Raisons :
+Two possible options: a **proxy** to an external server,
+or direct **embedding** of `llama_cpp` in the adapter. Choice made:
+**proxy**. Reasons:
 
-- `LlamaCppGpuBackend` (`adapter.py`) ne dépend que de `httpx` (déjà une
-  dépendance de BASE du projet) — elle s'importe donc sans erreur dans le
-  venv de base (celui de `jbr_inference/serving/`, de la CI), qui n'a jamais CUDA. Un
-  embarquement direct (`import llama_cpp` dans l'adaptateur) aurait forcé
-  soit à installer CUDA dans le venv de base (violerait la discipline
-  venvs-séparés), soit à faire un import conditionnel fragile.
-- Le serveur (`llama-cpp-python[server]`, extra `[gpu]`) tourne dans le venv
-  dédié `.venv-gpu`, lancé comme un **process séparé** — cohérent avec la
-  discipline « un venv par backend, jamais mélangés ».
-- `jbr_inference/serving/app.py` câble `LlamaCppGpuBackend()` par défaut : hors-ligne (CI,
-  pas de serveur GPU démarré), `health()` renvoie `False` (connexion
-  refusée) → le routeur répond 503 `backend_unavailable`, jamais une erreur
-  d'import ni un crash au démarrage de l'app.
+- `LlamaCppGpuBackend` (`adapter.py`) depends only on `httpx` (already a
+  BASE dependency of the project) — so it imports without error in the
+  base venv (that of `jbr_inference/serving/`, and of CI), which never has CUDA. Direct
+  embedding (`import llama_cpp` in the adapter) would have forced us either
+  to install CUDA in the base venv (which would violate the
+  separate-venvs discipline), or to do a fragile conditional import.
+- The server (`llama-cpp-python[server]`, `[gpu]` extra) runs in the dedicated
+  `.venv-gpu` venv, started as a **separate process** — consistent with the
+  "one venv per backend, never mixed" discipline.
+- `jbr_inference/serving/app.py` wires `LlamaCppGpuBackend()` by default: offline (CI,
+  no GPU server started), `health()` returns `False` (connection
+  refused) → the router answers 503 `backend_unavailable`, never an import
+  error nor a crash when the app starts.
 
-## Voie d'installation retenue : wheel CUDA prébuild (pas de toolchain CUDA locale)
+## Installation route chosen: prebuilt CUDA wheel (no local CUDA toolchain)
 
-`llama-cpp-python[server]` fournit un binding CUDA + son propre serveur
-OpenAI-compatible (`python -m llama_cpp.server`, endpoints `/v1/chat/completions`,
-`/v1/models`...). Un index de wheels prébuild (GitHub Pages du projet
-`abetlen/llama-cpp-python`) évite de compiler depuis les sources (pas de
-`nvcc`/toolchain CUDA installée sur cette machine — vérifié : `which nvcc` →
-rien). Épinglé dans `pyproject.toml` :
+`llama-cpp-python[server]` provides a CUDA binding + its own OpenAI-compatible
+server (`python -m llama_cpp.server`, endpoints `/v1/chat/completions`,
+`/v1/models`...). A prebuilt-wheel index (GitHub Pages of the
+`abetlen/llama-cpp-python` project) avoids compiling from source (no
+`nvcc`/CUDA toolchain installed on this machine — verified: `which nvcc` →
+nothing). Pinned in `pyproject.toml`:
 
 ```toml
 [project.optional-dependencies]
@@ -41,54 +41,54 @@ gpu = ["llama-cpp-python[server]==0.3.34"]
 [[tool.uv.index]]
 name = "llama-cpp-python-cu125"
 url = "https://abetlen.github.io/llama-cpp-python/whl/cu125"
-explicit = true   # consulté UNIQUEMENT pour llama-cpp-python — jamais par `uv sync` de base/CI
+explicit = true   # consulted ONLY for llama-cpp-python — never by the base/CI `uv sync`
 
 [tool.uv.sources]
 llama-cpp-python = { index = "llama-cpp-python-cu125" }
 ```
 
-`cu125` = version CUDA la plus récente publiée par cet index à ce jour ;
-forward-compatible avec le driver Windows 596.36 (CUDA runtime 13.2 annoncé
-par `nvidia-smi`).
+`cu125` = the most recent CUDA version published by this index to date;
+forward-compatible with the Windows driver 596.36 (CUDA runtime 13.2 reported
+by `nvidia-smi`).
 
-**Piège connu** : ce wheel prébuild ne bundle PAS les
-bibliothèques CUDA runtime (`libcudart.so.12`, `libcublas.so.12`) — il les
-charge dynamiquement, en s'attendant à les trouver sur le système (toolkit
-CUDA installé nativement) ou dans `LD_LIBRARY_PATH`. Cette machine n'a pas de
-toolkit CUDA système (seul `libcuda.so.1`, le driver WSL, est présent via
-`/usr/lib/wsl/lib/`). Solution : installer les libs manquantes en **wheels
-pip** (elles n'embarquent que les `.so`, pas de compilation) directement dans
-`.venv-gpu` :
+**Known pitfall**: this prebuilt wheel does NOT bundle the
+CUDA runtime libraries (`libcudart.so.12`, `libcublas.so.12`) — it
+loads them dynamically, expecting to find them on the system (natively installed CUDA
+toolkit) or in `LD_LIBRARY_PATH`. This machine has no system CUDA
+toolkit (only `libcuda.so.1`, the WSL driver, is present via
+`/usr/lib/wsl/lib/`). Fix: install the missing libs as **pip
+wheels** (they ship only the `.so` files, no compilation) directly in
+`.venv-gpu`:
 
 ```bash
 .venv-gpu/bin/pip install nvidia-cuda-runtime-cu12 nvidia-cublas-cu12
 ```
 
-`jbr_inference/backends/gpu/server.py::launch()` complète automatiquement `LD_LIBRARY_PATH`
-avec les répertoires `nvidia/*/lib` du venv au lancement du subprocess —
-aucune manipulation manuelle requise après l'installation ci-dessus.
+`jbr_inference/backends/gpu/server.py::launch()` automatically completes `LD_LIBRARY_PATH`
+with the venv's `nvidia/*/lib` directories when launching the subprocess —
+no manual step is required after the installation above.
 
-## 1. Créer le venv dédié + installer les deps GPU
+## 1. Create the dedicated venv + install the GPU deps
 
 ```bash
-cd /chemin/vers/jbr-inference   # racine de votre checkout
+cd /path/to/jbr-inference   # root of your checkout
 UV_PROJECT_ENVIRONMENT=.venv-gpu uv sync --extra gpu --python 3.12
 .venv-gpu/bin/pip install nvidia-cuda-runtime-cu12 nvidia-cublas-cu12
 ```
 
-(`UV_PROJECT_ENVIRONMENT` pilote le chemin du venv — `-p`/`--python` choisit
-l'interpréteur, pas le chemin ; un extra = un venv dédié, cf. les commentaires des extras dans `pyproject.toml`.)
+(`UV_PROJECT_ENVIRONMENT` drives the venv path — `-p`/`--python` chooses
+the interpreter, not the path; one extra = one dedicated venv, see the comments on the extras in `pyproject.toml`.)
 
-## 2. Acquérir le modèle (poids NON committés — gitignorés)
+## 2. Acquire the model (weights NOT committed — gitignored)
 
-Modèle retenu : **Qwen2.5-7B-Instruct**, quantization **GGUF Q4_K_M**
-(~4.4 Go), publié par `bartowski/Qwen2.5-7B-Instruct-GGUF` sur Hugging Face —
-**licence Apache-2.0, accès public sans authentification** (vérifié par
-téléchargement direct). Remplace le placeholder initial
-`llama-3.1-8b-instruct-q4km` : Llama 3.1 est **gated** sur Hugging Face
-(nécessite un compte + acceptation de licence + token), incompatible avec un
-runbook de download simple `curl`. Qwen2.5-7B-Instruct est un remplacement
-direct de même gabarit (7-8B instruct) et même politique de quantization.
+Model chosen: **Qwen2.5-7B-Instruct**, **GGUF Q4_K_M** quantisation
+(~4.4 GB), published by `bartowski/Qwen2.5-7B-Instruct-GGUF` on Hugging Face —
+**Apache-2.0 licence, public access without authentication** (verified by
+direct download). Replaces the initial placeholder
+`llama-3.1-8b-instruct-q4km`: Llama 3.1 is **gated** on Hugging Face
+(requires an account + licence acceptance + token), incompatible with a
+simple `curl` download runbook. Qwen2.5-7B-Instruct is a drop-in replacement
+of the same size class (7-8B instruct) and the same quantisation policy.
 
 ```bash
 mkdir -p models/weights
@@ -96,22 +96,22 @@ curl -L -C - -o models/weights/Qwen2.5-7B-Instruct-Q4_K_M.gguf \
   "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf"
 ```
 
-Taille attendue : 4 683 074 240 octets. `-C -` permet la reprise en cas de
-coupure (relancer la même commande). Checksum de la copie utilisée pour la
-preuve d'exécution réelle (`docs/bench/proofs/gpu-2026-07-21.md`) :
+Expected size: 4,683,074,240 bytes. `-C -` allows resuming after an
+interruption (rerun the same command). Checksum of the copy used for the
+real-execution proof (`docs/bench/proofs/gpu-2026-07-21.md`):
 
 ```
 sha256:65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423
 ```
 
-## 3. Lancer le serveur
+## 3. Start the server
 
-Configuration par variables d'environnement `JBR_GPU_*` (jamais en dur — cf.
-`jbr_inference/backends/gpu/config.py`) ; défauts déjà alignés sur `jbr_inference/models/registry.toml`
-(port **8081**, dédié — ne collisionne pas avec un usage générique de 8080).
+Configuration through `JBR_GPU_*` environment variables (never hard-coded — see
+`jbr_inference/backends/gpu/config.py`); defaults already aligned with `jbr_inference/models/registry.toml`
+(port **8081**, dedicated — does not collide with a generic use of 8080).
 
 ```bash
-cd /chemin/vers/jbr-inference   # racine de votre checkout
+cd /path/to/jbr-inference   # root of your checkout
 python3 -c "
 from jbr_inference.backends.gpu.config import GpuBackendConfig
 from jbr_inference.backends.gpu.server import launch
@@ -120,8 +120,8 @@ print('PID:', proc.pid)
 "
 ```
 
-(ou directement, équivalent manuel — `launch()` ajoute `LD_LIBRARY_PATH`
-pour vous, donc à défaut de passer par lui, l'exporter à la main) :
+(or directly, the manual equivalent — `launch()` adds `LD_LIBRARY_PATH`
+for you, so if you do not go through it, export it by hand):
 
 ```bash
 CUDART_DIR=".venv-gpu/lib/python3.12/site-packages/nvidia/cuda_runtime/lib"
@@ -134,17 +134,17 @@ LD_LIBRARY_PATH="$CUDART_DIR:$CUBLAS_DIR:$LD_LIBRARY_PATH" \
   --n_gpu_layers -1 --n_ctx 4096
 ```
 
-Attendre `INFO: Uvicorn running on http://127.0.0.1:8081` avant de tester.
-**Discipline PID stricte** : noter le PID affiché, n'arrêter QUE ce process
-(`kill <PID>`, ou `jbr_inference.backends.gpu.server.stop(proc)` si lancé via `launch()`) —
-jamais de `pkill`/`pgrep` large (pour ne pas tuer d'autres services de la
+Wait for `INFO: Uvicorn running on http://127.0.0.1:8081` before testing.
+**Strict PID discipline**: note the PID displayed, stop ONLY that process
+(`kill <PID>`, or `jbr_inference.backends.gpu.server.stop(proc)` if started via `launch()`) —
+never a broad `pkill`/`pgrep` (so as not to kill other services on the
 machine).
 
-## 4. Vérifier / consommer via l'API commune
+## 4. Check / consume through the common API
 
-Une fois le serveur lancé, `uvicorn jbr_inference.serving.app:app` (venv de BASE, pas
-`.venv-gpu` — l'adaptateur ne dépend que de `httpx`) route
-`chat/completions` sur `qwen2.5-7b-instruct-q4km` vers ce serveur :
+Once the server is running, `uvicorn jbr_inference.serving.app:app` (BASE venv, not
+`.venv-gpu` — the adapter depends only on `httpx`) routes
+`chat/completions` on `qwen2.5-7b-instruct-q4km` to this server:
 
 ```bash
 curl -s http://127.0.0.1:8081/v1/chat/completions \
@@ -155,16 +155,16 @@ curl -s http://127.0.0.1:8081/v1/chat/completions \
 ## 5. Tests
 
 ```bash
-uv run pytest -q -m "not gpu and not npu"   # hors-ligne (mocks httpx.MockTransport) — CI
-uv run pytest -m gpu                         # local UNIQUEMENT, serveur réel requis (étape 3)
+uv run pytest -q -m "not gpu and not npu"   # offline (httpx.MockTransport mocks) — CI
+uv run pytest -m gpu                         # local ONLY, real server required (step 3)
 ```
 
-## 6. Arrêt propre + relance (par exemple pour le bench)
+## 6. Clean stop + restart (for example for the bench)
 
 ```bash
-kill <PID noté à l'étape 3>
+kill <PID noted in step 3>
 ```
 
-Pour relancer plus tard (ex. bench NPU vs GPU) : répéter l'étape 3
-telle quelle (le modèle est déjà téléchargé, le venv déjà prêt — seule
-l'étape de lancement du serveur est à refaire).
+To restart later (e.g. NPU vs GPU bench): repeat step 3
+as is (the model is already downloaded, the venv already ready — only
+the server launch step needs redoing).

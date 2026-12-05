@@ -1,18 +1,18 @@
-"""Registre modèle->backend.
+"""Model->backend registry.
 
-Source unique du routage (`jbr_inference/serving/router.py`) : le mode mixte (plusieurs
-backends actifs) émerge d'ici, jamais d'un couplage codé entre `jbr_inference/backends/gpu/`
-et `jbr_inference/backends/npu/`.
+Single source of routing (`jbr_inference/serving/router.py`): mixed mode (several
+active backends) emerges from here, never from a hard-coded coupling between
+`jbr_inference/backends/gpu/` and `jbr_inference/backends/npu/`.
 
-Vocabulaire fermé :
-`backend` et `task` sont validés au chargement. Une valeur hors table n'est
-**jamais** castée en silence : l'entrée est **écartée** et un `WARNING` est
-émis sur le logger du module.
+Closed vocabulary:
+`backend` and `task` are validated at load time. A value outside the table is
+**never** silently cast: the entry is **discarded** and a `WARNING` is
+emitted on the module logger.
 
-Téléchargement :
-`append_or_update_entry()` ajoute ou met à jour une entrée dans le TOML par
-écriture atomique (fichier temporaire voisin + rename). Réutilise les mêmes
-gardes vocab fermé (WARN+écarte) avant toute écriture.
+Download:
+`append_or_update_entry()` adds or updates an entry in the TOML through an
+atomic write (neighbouring temporary file + rename). It reuses the same
+closed-vocabulary guards (WARN and discard) before any write.
 """
 
 import logging
@@ -25,20 +25,20 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-#: Vocabulaire fermé du champ `backend`. Toute valeur hors de cet ensemble fait
-#: écarter l'entrée (WARN) au lieu d'être castée/propagée.
+#: Closed vocabulary of the `backend` field. Any value outside this set causes
+#: the entry to be discarded (WARN) instead of being cast/propagated.
 VALID_BACKENDS = frozenset({"gpu", "npu", "fake"})
 
-#: Vocabulaire fermé du champ `task`. Idem : hors table => WARN + entrée écartée.
+#: Closed vocabulary of the `task` field. Likewise: outside the table => WARN + entry discarded.
 VALID_TASKS = frozenset({"chat", "anonymize"})
 
-#: Registre par défaut, livré avec le paquet.
+#: Default registry, shipped with the package.
 DEFAULT_REGISTRY_PATH = Path(__file__).parent / "registry.toml"
 
 
 @dataclass(frozen=True)
 class ModelEntry:
-    """Une entrée validée du registre modèle->backend."""
+    """A validated entry of the model->backend registry."""
 
     model_id: str
     backend: str
@@ -48,14 +48,14 @@ class ModelEntry:
 
 
 class ModelRegistry:
-    """Registre modèle->backend chargé et validé — la seule source du routage."""
+    """Loaded and validated model->backend registry — the only source of routing."""
 
     def __init__(self, entries: list[ModelEntry]) -> None:
         self._entries: dict[str, ModelEntry] = {entry.model_id: entry for entry in entries}
 
     @classmethod
     def load(cls, path: Path | str = DEFAULT_REGISTRY_PATH) -> "ModelRegistry":
-        """Charge et valide le registre TOML à `path` (défaut :
+        """Load and validate the TOML registry at `path` (default:
         `jbr_inference/models/registry.toml`)."""
         resolved = Path(path)
         with resolved.open("rb") as handle:
@@ -68,11 +68,11 @@ class ModelRegistry:
         return cls(entries)
 
     def get(self, model_id: str) -> ModelEntry | None:
-        """Renvoie l'entrée pour `model_id`, ou `None` si inconnue du registre."""
+        """Return the entry for `model_id`, or `None` if the registry does not know it."""
         return self._entries.get(model_id)
 
     def list(self) -> list[ModelEntry]:
-        """Renvoie toutes les entrées valides du registre."""
+        """Return all valid entries of the registry."""
         return list(self._entries.values())
 
 
@@ -85,38 +85,42 @@ def append_or_update_entry(
     endpoint: dict[str, Any],
     registry_path: Path = DEFAULT_REGISTRY_PATH,
 ) -> None:
-    """Ajoute ou met à jour une entrée dans le TOML du registre (écriture atomique).
+    """Add or update an entry in the registry TOML (atomic write).
 
-    Vocabulaire fermé : `backend` et `task` sont validés. Toute valeur hors table
-    → WARN + `ValueError` (l'appelant doit gérer l'erreur en 400/422, jamais un
-    500 nu). L'écriture se fait via un fichier temporaire voisin + rename (atomique
-    sur le même FS — aucune corruption partielle du TOML si le process est tué).
+    Closed vocabulary: `backend` and `task` are validated. Any value outside the table
+    → WARN + `ValueError` (the caller must handle the error as 400/422, never a
+    bare 500). The write goes through a neighbouring temporary file + rename (atomic
+    on the same filesystem — no partial TOML corruption if the process is killed).
 
-    Si `model_id` existe déjà dans le fichier, l'entrée est remplacée ; sinon,
-    elle est appendée à la liste `[[models]]`.
+    If `model_id` already exists in the file, the entry is replaced; otherwise,
+    it is appended to the `[[models]]` list.
     """
     if backend not in VALID_BACKENDS:
         logger.warning(
-            "registry/append: backend %r hors vocab fermé %s — écriture refusée (model_id=%r)",
+            "registry/append: backend %r outside the closed vocabulary %s"
+            " — write refused (model_id=%r)",
             backend,
             sorted(VALID_BACKENDS),
             model_id,
         )
         raise ValueError(
-            f"backend {backend!r} hors vocab fermé {sorted(VALID_BACKENDS)} — entrée non écrite."
+            f"backend {backend!r} outside the closed vocabulary {sorted(VALID_BACKENDS)}"
+            " — entry not written."
         )
     if task not in VALID_TASKS:
         logger.warning(
-            "registry/append: task %r hors vocab fermé %s — écriture refusée (model_id=%r)",
+            "registry/append: task %r outside the closed vocabulary %s"
+            " — write refused (model_id=%r)",
             task,
             sorted(VALID_TASKS),
             model_id,
         )
         raise ValueError(
-            f"task {task!r} hors vocab fermé {sorted(VALID_TASKS)} — entrée non écrite."
+            f"task {task!r} outside the closed vocabulary {sorted(VALID_TASKS)}"
+            " — entry not written."
         )
 
-    # Lecture du TOML courant (peut ne pas exister encore).
+    # Read the current TOML (it may not exist yet).
     if registry_path.exists():
         with registry_path.open("rb") as fh:
             raw = tomllib.load(fh)
@@ -125,7 +129,7 @@ def append_or_update_entry(
 
     models: list[dict[str, Any]] = raw.get("models", [])
 
-    # Construit le bloc de la nouvelle entrée.
+    # Build the block of the new entry.
     new_block: dict[str, Any] = {
         "model_id": model_id,
         "backend": backend,
@@ -134,7 +138,7 @@ def append_or_update_entry(
         "endpoint": endpoint,
     }
 
-    # Cherche si model_id existe déjà ; remplace ou ajoute.
+    # Look for an existing model_id; replace or add.
     replaced = False
     for i, entry in enumerate(models):
         if entry.get("model_id") == model_id:
@@ -144,11 +148,11 @@ def append_or_update_entry(
     if not replaced:
         models.append(new_block)
 
-    # Sérialise en TOML manuellement (tomllib est read-only ; on ne veut pas
-    # dépendre de tomli-w — on sérialise à la main le sous-ensemble utilisé ici).
+    # Render the TOML by hand (tomllib is read-only; we do not want to
+    # depend on tomli-w — we hand-write the subset used here).
     toml_lines = _serialize_registry_toml(raw, models)
 
-    # Écriture atomique : fichier temporaire dans le même répertoire + rename.
+    # Atomic write: temporary file in the same directory + rename.
     dir_ = registry_path.parent
     dir_.mkdir(parents=True, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(dir=dir_, prefix=".registry.toml.tmp")
@@ -163,9 +167,9 @@ def append_or_update_entry(
             pass
         raise
 
-    action = "mise à jour" if replaced else "ajoutée"
+    action = "updated" if replaced else "added"
     logger.info(
-        "registry/append: entrée %s (model_id=%r, backend=%r, task=%r)",
+        "registry/append: entry %s (model_id=%r, backend=%r, task=%r)",
         action,
         model_id,
         backend,
@@ -174,21 +178,21 @@ def append_or_update_entry(
 
 
 def _serialize_registry_toml(raw: dict[str, Any], models: list[dict[str, Any]]) -> str:
-    """Sérialise le registre en TOML (sous-ensemble strict du format registry.toml).
+    """Render the registry as TOML (strict subset of the registry.toml format).
 
-    Ne gère que les entrées `[[models]]` passées en argument — les clés top-level
-    non-`models` éventuellement présentes dans `raw` (ex. section `[meta]`) ne sont
-    PAS ré-émises dans la sortie. Les commentaires du fichier d'origine sont également
-    perdus (tomllib est read-only et on ne dépend pas de tomli-w).
+    Only handles the `[[models]]` entries passed as argument — top-level keys
+    other than `models` that may be present in `raw` (e.g. a `[meta]` section) are
+    NOT re-emitted in the output. The comments of the original file are also
+    lost (tomllib is read-only and we do not depend on tomli-w).
 
-    Limitation documentée : si le registre contient des sections top-level autres que
-    `[[models]]`, elles seront silencieusement absentes du fichier réécrit. En pratique
-    le fichier `jbr_inference/models/registry.toml` livré n'a que des `[[models]]`, donc pas de
-    perte
-    en V-actuelle. Correctif futur : migrer vers `tomli-w` (V-next).
+    Documented limitation: if the registry contains top-level sections other than
+    `[[models]]`, they will be silently absent from the rewritten file. In practice
+    the shipped `jbr_inference/models/registry.toml` only has `[[models]]`, so there is no
+    loss
+    today. Future fix: migrate to `tomli-w`.
 
-    Pas de dépendance externe : on n'utilise pas `tomli-w` pour garder le venv de
-    base minimal (dep déjà déclarée : httpx, fastapi, uvicorn, pydantic).
+    No external dependency: we do not use `tomli-w`, to keep the base venv
+    minimal (dependencies already declared: httpx, fastapi, uvicorn, pydantic).
     """
     lines: list[str] = []
 
@@ -217,13 +221,13 @@ def _serialize_registry_toml(raw: dict[str, Any], models: list[dict[str, Any]]) 
 
 
 def _toml_str(s: str) -> str:
-    """Sérialise une chaîne TOML (guillemets doubles, échappement minimal)."""
+    """Render a TOML string (double quotes, minimal escaping)."""
     escaped = s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
     return f'"{escaped}"'
 
 
 def _toml_value(v: Any) -> str:
-    """Sérialise une valeur TOML scalaire (str, int, float, bool)."""
+    """Render a scalar TOML value (str, int, float, bool)."""
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, int):
@@ -232,7 +236,7 @@ def _toml_value(v: Any) -> str:
         return str(v)
     if isinstance(v, str):
         return _toml_str(v)
-    # Fallback : chaîne
+    # Fallback: string
     return _toml_str(str(v))
 
 
@@ -243,15 +247,16 @@ def _parse_entry(raw: dict[str, Any], *, source: Path) -> ModelEntry | None:
 
     if not model_id or not isinstance(model_id, str):
         logger.warning(
-            "jbr_inference.models.registry: entrée écartée"
-            " (model_id manquant ou invalide) : raw=%r (source=%s)",
+            "jbr_inference.models.registry: entry discarded"
+            " (model_id missing or invalid): raw=%r (source=%s)",
             raw,
             source,
         )
         return None
     if backend not in VALID_BACKENDS:
         logger.warning(
-            "jbr_inference.models.registry: entrée écartée (backend %r hors vocab fermé %s) : "
+            "jbr_inference.models.registry: entry discarded"
+            " (backend %r outside the closed vocabulary %s): "
             "model_id=%r (source=%s)",
             backend,
             sorted(VALID_BACKENDS),
@@ -261,7 +266,8 @@ def _parse_entry(raw: dict[str, Any], *, source: Path) -> ModelEntry | None:
         return None
     if task not in VALID_TASKS:
         logger.warning(
-            "jbr_inference.models.registry: entrée écartée (task %r hors vocab fermé %s) : "
+            "jbr_inference.models.registry: entry discarded"
+            " (task %r outside the closed vocabulary %s): "
             "model_id=%r (source=%s)",
             task,
             sorted(VALID_TASKS),

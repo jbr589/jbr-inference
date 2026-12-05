@@ -1,12 +1,12 @@
-"""Lancement du llama.cpp-server (CUDA) en subprocess managé.
+"""Launching the llama.cpp-server (CUDA) as a managed subprocess.
 
-Le serveur réel tourne dans le venv dédié `.venv-gpu` (`llama-cpp-python[server]`,
-jamais installé dans le venv de base — cf. `pyproject.toml`). Ce
-module construit la commande de lancement (`build_launch_command`, pur et
-testable hors-ligne) et un mince wrapper `launch()`/`stop()` autour de
-`subprocess.Popen` pour l'exécution effective.
+The real server runs in the dedicated `.venv-gpu` venv (`llama-cpp-python[server]`,
+never installed in the base venv; see `pyproject.toml`). This
+module builds the launch command (`build_launch_command`, pure and
+testable offline) and a thin `launch()`/`stop()` wrapper around
+`subprocess.Popen` for the actual execution.
 
-Usage typique (runbook, cf. `jbr_inference/backends/gpu/README.md`) :
+Typical usage (runbook, see `jbr_inference/backends/gpu/README.md`):
 
     from jbr_inference.backends.gpu.config import GpuBackendConfig
     from jbr_inference.backends.gpu.server import launch, stop
@@ -16,10 +16,10 @@ Usage typique (runbook, cf. `jbr_inference/backends/gpu/README.md`) :
     ...
     stop(proc)
 
-Les bibliothèques CUDA (cudart/cublas) prébuild par wheel (pip, hors toolchain
-système — cf. README) doivent être visibles au chargement du subprocess :
-`launch()` complète `LD_LIBRARY_PATH` avec les répertoires `nvidia/*/lib` du
-venv `.venv-gpu` avant de lancer la commande (cf. `_cuda_ld_library_path`).
+The prebuilt CUDA libraries (cudart/cublas) shipped as wheels (pip, outside the
+system toolchain; see the README) must be visible when the subprocess loads:
+`launch()` extends `LD_LIBRARY_PATH` with the `nvidia/*/lib` directories of the
+`.venv-gpu` venv before running the command (see `_cuda_ld_library_path`).
 """
 
 from __future__ import annotations
@@ -32,11 +32,11 @@ from jbr_inference.backends.gpu.config import GpuBackendConfig
 
 
 def build_launch_command(config: GpuBackendConfig) -> list[str]:
-    """Commande `argv` pour lancer `llama-cpp-python[server]` avec offload CUDA.
+    """`argv` command to launch `llama-cpp-python[server]` with CUDA offload.
 
-    Pure (aucune I/O, aucun subprocess) — testable hors-ligne. Chemins,
-    port, alias et paramètres GPU proviennent tous de `config` (jamais en
-    dur ici).
+    Pure (no I/O, no subprocess) and testable offline. Paths,
+    port, alias and GPU parameters all come from `config` (never hard-coded
+    here).
     """
     return [
         config.python_bin,
@@ -58,26 +58,26 @@ def build_launch_command(config: GpuBackendConfig) -> list[str]:
 
 
 def _cuda_ld_library_path(config: GpuBackendConfig) -> str:
-    """Répertoires des libs CUDA (cudart/cublas) livrées par wheel pip dans le
-    venv du backend GPU (`nvidia-cuda-runtime-cu12`, `nvidia-cublas-cu12` —
-    cf. `jbr_inference/backends/gpu/README.md`), à préfixer à `LD_LIBRARY_PATH` pour que le
-    binding CUDA prébuild de `llama-cpp-python` trouve `libcudart.so.12` /
-    `libcublas.so.12` sans toolchain CUDA système installée.
+    """Directories of the CUDA libs (cudart/cublas) shipped as pip wheels in the
+    GPU backend's venv (`nvidia-cuda-runtime-cu12`, `nvidia-cublas-cu12`;
+    see `jbr_inference/backends/gpu/README.md`), to be prepended to `LD_LIBRARY_PATH` so that the
+    prebuilt CUDA binding of `llama-cpp-python` finds `libcudart.so.12` /
+    `libcublas.so.12` without a system CUDA toolchain installed.
 
-    Dérivé de `config.python_bin` (chemin vers l'interpréteur du venv dédié)
-    plutôt que d'un chemin en dur — reste correct si `.venv-gpu` est déplacé
-    ou renommé via `JBR_GPU_PYTHON_BIN`.
+    Derived from `config.python_bin` (path to the dedicated venv's interpreter)
+    rather than from a hard-coded path: stays correct if `.venv-gpu` is moved
+    or renamed via `JBR_GPU_PYTHON_BIN`.
 
-    Correctif : `.venv-gpu/bin/python` est typiquement un
-    **symlink** vers l'interpréteur système/uv — `Path.resolve()` le suivrait
-    hors du venv (ex. `/usr` ou le store `uv python`), perdant le
-    `site-packages` local où les wheels `nvidia-*` sont installés. Seul
-    `.absolute()` est utilisé ici (normalise `.`/`..`, ne suit JAMAIS un
-    symlink). Le répertoire `pythonX.Y/` est découvert par glob plutôt que
-    déduit de `sys.version_info` de l'interpréteur APPELANT (ce module peut
-    être importé depuis le venv de base, dont la version Python peut différer
-    de celle de `.venv-gpu` — constaté à l'usage : appelant 3.14 vs venv
-    GPU 3.12, `LD_LIBRARY_PATH` calculé vide dans les deux cas).
+    Fix: `.venv-gpu/bin/python` is typically a
+    **symlink** to the system/uv interpreter; `Path.resolve()` would follow it
+    out of the venv (e.g. `/usr` or the `uv python` store), losing the local
+    `site-packages` where the `nvidia-*` wheels are installed. Only
+    `.absolute()` is used here (normalises `.`/`..`, NEVER follows a
+    symlink). The `pythonX.Y/` directory is discovered by glob rather than
+    deduced from the `sys.version_info` of the CALLING interpreter (this module may
+    be imported from the base venv, whose Python version may differ
+    from that of `.venv-gpu`; seen in practice: caller 3.14 vs GPU venv
+    3.12, `LD_LIBRARY_PATH` computed empty in both cases).
     """
     venv_root = Path(config.python_bin).absolute().parent.parent
     lib_dir = venv_root / "lib"
@@ -91,11 +91,11 @@ def _cuda_ld_library_path(config: GpuBackendConfig) -> str:
 
 
 def launch(config: GpuBackendConfig) -> subprocess.Popen[bytes]:
-    """Lance le serveur en subprocess managé (ne bloque pas — le process
-    tourne en arrière-plan jusqu'à `stop()` ou un arrêt externe).
+    """Launch the server as a managed subprocess (does not block: the process
+    runs in the background until `stop()` or an external stop).
 
-    Le process hérite l'environnement courant, complété par le
-    `LD_LIBRARY_PATH` CUDA (cf. `_cuda_ld_library_path`).
+    The process inherits the current environment, extended with the CUDA
+    `LD_LIBRARY_PATH` (see `_cuda_ld_library_path`).
     """
     env = dict(os.environ)
     cuda_libs = _cuda_ld_library_path(config)
@@ -106,10 +106,10 @@ def launch(config: GpuBackendConfig) -> subprocess.Popen[bytes]:
 
 
 def stop(proc: subprocess.Popen[bytes], *, timeout_s: float = 15.0) -> None:
-    """Arrêt propre (SIGTERM puis attente) du subprocess lancé par `launch()`.
+    """Clean stop (SIGTERM then wait) of the subprocess started by `launch()`.
 
-    Discipline PID stricte : n'agit QUE sur le `Popen` fourni (jamais un
-    `pkill`/`pgrep` large sur le nom du process).
+    Strict PID discipline: acts ONLY on the `Popen` provided (never a broad
+    `pkill`/`pgrep` on the process name).
     """
     proc.terminate()
     try:

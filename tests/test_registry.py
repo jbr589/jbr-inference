@@ -1,4 +1,4 @@
-"""Tests du registre modèle->backend : chargement, vocab fermé WARN+écarté."""
+"""Tests for the model->backend registry: loading, closed vocabulary with WARN and discard."""
 
 import logging
 from pathlib import Path
@@ -13,7 +13,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 def test_load_default_registry_only_valid_entries() -> None:
     registry = ModelRegistry.load()
     entries = registry.list()
-    assert entries, "le registre par défaut doit contenir au moins une entrée"
+    assert entries, "the default registry must contain at least one entry"
     assert all(entry.backend in {"gpu", "npu", "fake"} for entry in entries)
     assert all(entry.task in {"chat", "anonymize"} for entry in entries)
 
@@ -55,4 +55,4 @@ def test_valid_entry_survives_alongside_invalid_ones() -> None:
     registry = ModelRegistry.load(FIXTURES / "registry_with_invalid_entry.toml")
     entry = registry.get("fake-chat-7b")
     assert entry is not None
-    assert len(registry.list()) == 1, "seule l'entrée valide doit survivre au chargement"
+    assert len(registry.list()) == 1, "only the valid entry must survive loading"

@@ -1,14 +1,14 @@
-"""Tests du backend GPU.
+"""Tests of the GPU backend.
 
-Hors-ligne (`not gpu`, tournent en CI) : `LlamaCppGpuBackend` exercé via
-`httpx.MockTransport` (aucune dépendance réseau ni `llama_cpp`), la commande
-de lancement du subprocess (pure), le routage bout-en-bout via le registre
-réel, et le zéro-couplage avec `jbr_inference/backends/npu/`.
+Offline (`not gpu`, run in CI): `LlamaCppGpuBackend` exercised via
+`httpx.MockTransport` (no network dependency nor `llama_cpp`), the subprocess
+launch command (pure), end-to-end routing through the real registry,
+and the zero-coupling with `jbr_inference/backends/npu/`.
 
-`@pytest.mark.gpu` (skippé en CI, cf. le marqueur dans `pyproject.toml`) :
-un seul test qui démarre le VRAI serveur llama.cpp — nécessite d'avoir suivi
-`jbr_inference/backends/gpu/README.md` (venv `.venv-gpu`, modèle téléchargé, serveur lancé
-sur le port configuré) avant de lancer `uv run pytest -m gpu`.
+`@pytest.mark.gpu` (skipped in CI, see the marker in `pyproject.toml`):
+a single test that starts the REAL llama.cpp server; it requires having followed
+`jbr_inference/backends/gpu/README.md` (`.venv-gpu` venv, model downloaded, server started
+on the configured port) before running `uv run pytest -m gpu`.
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ def test_config_from_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     assert config.base_url == "http://0.0.0.0:9999"
 
 
-# --- build_launch_command (pur) --------------------------------------------------
+# --- build_launch_command (pure) --------------------------------------------------
 
 
 def test_build_launch_command_uses_config_not_hardcoded_values() -> None:
@@ -98,26 +98,26 @@ def test_build_launch_command_uses_config_not_hardcoded_values() -> None:
     assert "--n_ctx" in cmd and cmd[cmd.index("--n_ctx") + 1] == "2048"
 
 
-# --- _cuda_ld_library_path (correctif du harnais de bench) -------------------------------
+# --- _cuda_ld_library_path (bench harness fix) -------------------------------------------
 
 
 def test_cuda_ld_library_path_does_not_follow_python_symlink_out_of_venv(
     tmp_path: Path,
 ) -> None:
-    """Régression : `.venv-gpu/bin/python` est typiquement un symlink vers
-    l'interpréteur système/uv. `.resolve()` le suivrait hors du venv (perdant
-    le `site-packages` local où `nvidia-cuda-runtime-cu12`/`nvidia-cublas-cu12`
-    sont installés) — constaté à l'usage (`LD_LIBRARY_PATH` calculé vide,
-    `.resolve()` retombait sur l'interpréteur système). `.absolute()` ne doit JAMAIS suivre le
-    symlink : le résultat doit rester ancré dans le venv fourni, jamais dans la
-    cible du symlink."""
+    """Regression: `.venv-gpu/bin/python` is typically a symlink to the
+    system/uv interpreter. `.resolve()` would follow it out of the venv (losing
+    the local `site-packages` where `nvidia-cuda-runtime-cu12`/`nvidia-cublas-cu12`
+    are installed); seen in practice (`LD_LIBRARY_PATH` computed empty,
+    `.resolve()` fell back to the system interpreter). `.absolute()` must NEVER follow the
+    symlink: the result must stay anchored in the venv provided, never in the
+    symlink's target."""
     venv_dir = tmp_path / ".venv-gpu"
     bin_dir = venv_dir / "bin"
     bin_dir.mkdir(parents=True)
     fake_python = bin_dir / "python"
-    # symlink pointant HORS du venv, vers une cible qui n'a jamais les libs nvidia
-    # (n'a même pas besoin d'exister : seule la chaîne de caractères compte, .absolute()
-    # ne déréférence jamais le lien).
+    # symlink pointing OUTSIDE the venv, to a target that never has the nvidia libs
+    # (it does not even need to exist: only the string matters, .absolute()
+    # never dereferences the link).
     outside_dir = tmp_path / "outside" / "venv"
     fake_python.symlink_to(outside_dir / "python3.12")
 
@@ -136,16 +136,16 @@ def test_cuda_ld_library_path_does_not_follow_python_symlink_out_of_venv(
 def test_cuda_ld_library_path_discovers_python_dir_independent_of_caller_version(
     tmp_path: Path,
 ) -> None:
-    """Le répertoire `pythonX.Y/` du venv est découvert par glob, jamais déduit
-    de `sys.version_info` de l'interpréteur APPELANT — un venv `.venv-gpu` en
-    Python 3.12 doit être trouvé même si ce test tourne sous un autre Python."""
+    """The venv's `pythonX.Y/` directory is discovered by glob, never deduced
+    from the `sys.version_info` of the CALLING interpreter: a `.venv-gpu` venv in
+    Python 3.12 must be found even if this test runs under another Python."""
     venv_dir = tmp_path / ".venv-gpu"
     bin_dir = venv_dir / "bin"
     bin_dir.mkdir(parents=True)
     fake_python = bin_dir / "python"
-    fake_python.write_text("#!/bin/sh\n")  # fichier régulier, pas un symlink cette fois
+    fake_python.write_text("#!/bin/sh\n")  # regular file, not a symlink this time
 
-    # Version délibérément improbable pour l'interpréteur qui exécute ce test.
+    # Version deliberately improbable for the interpreter running this test.
     nvidia_lib_dir = venv_dir / "lib" / "python3.99" / "site-packages" / "nvidia" / "cublas" / "lib"
     nvidia_lib_dir.mkdir(parents=True)
 
@@ -165,7 +165,7 @@ def test_cuda_ld_library_path_returns_empty_string_when_no_nvidia_dir(tmp_path: 
     assert _cuda_ld_library_path(config) == ""
 
 
-# --- LlamaCppGpuBackend, hors-ligne via httpx.MockTransport ----------------------
+# --- LlamaCppGpuBackend, offline via httpx.MockTransport -------------------------
 
 
 def test_health_true_when_server_responds_200() -> None:
@@ -214,7 +214,7 @@ def test_generate_maps_real_openai_shaped_response() -> None:
                 "choices": [
                     {
                         "index": 0,
-                        "message": {"role": "assistant", "content": "bonjour !"},
+                        "message": {"role": "assistant", "content": "hello!"},
                         "finish_reason": "stop",
                     }
                 ],
@@ -223,16 +223,16 @@ def test_generate_maps_real_openai_shaped_response() -> None:
 
     backend = LlamaCppGpuBackend(_config(), transport=httpx.MockTransport(handler))
     message = backend.generate(
-        model="qwen2.5-7b-instruct-q4km", messages=[{"role": "user", "content": "salut"}]
+        model="qwen2.5-7b-instruct-q4km", messages=[{"role": "user", "content": "hi"}]
     )
-    assert message == {"role": "assistant", "content": "bonjour !"}
+    assert message == {"role": "assistant", "content": "hello!"}
 
 
 def test_generate_raises_backend_unavailable_on_raw_network_exception() -> None:
-    """Une exception réseau brute (ex. `httpx.ConnectError` d'un vrai backend)
-    est traduite en `BackendUnavailableError` DANS l'adaptateur (mapping
-    spécifique, 503 propre) — en complément, pas en remplacement, de la
-    défense en profondeur générique de `jbr_inference/serving/app.py`."""
+    """A raw network exception (e.g. `httpx.ConnectError` from a real backend)
+    is translated into `BackendUnavailableError` IN the adapter (specific
+    mapping, clean 503), in addition to, not in place of, the generic
+    defence in depth of `jbr_inference/serving/app.py`."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused", request=request)
@@ -250,14 +250,14 @@ def test_run_raises_not_implemented_gpu_only_serves_chat() -> None:
         backend.run(model="qwen2.5-7b-instruct-q4km", task="anonymize", payload={})
 
 
-# --- Routage bout-en-bout via le registre réel, sans toucher au routeur ---------
+# --- End-to-end routing via the real registry, without touching the router -------
 
 
 def test_registry_routes_gpu_model_to_gpu_backend_without_router_changes() -> None:
-    """Preuve du protocole neutre : le routeur
-    (`jbr_inference/serving/router.py`, inchangé par l'ajout du backend GPU) dispatche vers
-    l'adaptateur GPU rien qu'en le câblant dans le dict `backends` — aucune
-    ligne de `router.py` ne connaît `LlamaCppGpuBackend`."""
+    """Proof of the neutral protocol: the router
+    (`jbr_inference/serving/router.py`, unchanged by the addition of the GPU backend) dispatches to
+    the GPU adapter merely by wiring it into the `backends` dict; no
+    line of `router.py` knows `LlamaCppGpuBackend`."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
@@ -268,7 +268,7 @@ def test_registry_routes_gpu_model_to_gpu_backend_without_router_changes() -> No
                 "choices": [
                     {
                         "index": 0,
-                        "message": {"role": "assistant", "content": "reponse gpu"},
+                        "message": {"role": "assistant", "content": "gpu response"},
                         "finish_reason": "stop",
                     }
                 ],
@@ -282,19 +282,19 @@ def test_registry_routes_gpu_model_to_gpu_backend_without_router_changes() -> No
     response = router.chat(
         ChatCompletionRequest(
             model="qwen2.5-7b-instruct-q4km",
-            messages=[ChatMessage(role="user", content="salut")],
+            messages=[ChatMessage(role="user", content="hi")],
         )
     )
     assert response.model == "qwen2.5-7b-instruct-q4km"
-    assert response.choices[0].message.content == "reponse gpu"
+    assert response.choices[0].message.content == "gpu response"
 
 
 def test_registry_gpu_model_returns_503_when_no_real_server_running() -> None:
-    """Sans serveur réel (health() -> False), le routeur répond 503 propre —
-    jamais un crash, jamais un 500 nu."""
+    """Without a real server (health() -> False), the router answers a clean 503;
+    never a crash, never a bare 500."""
     registry = ModelRegistry.load()
-    # port 1 (tcpmux, réservé) : jamais un serveur ici — base_url doit suivre le port
-    # (LlamaCppGpuBackend se connecte via `base_url`, pas `port`, cf. adapter.py).
+    # port 1 (tcpmux, reserved): never a server here; base_url must follow the port
+    # (LlamaCppGpuBackend connects via `base_url`, not `port`, see adapter.py).
     unreachable_backend = LlamaCppGpuBackend(_config(port=1, base_url="http://127.0.0.1:1"))
     router = Router(registry=registry, backends={"fake": FakeBackend(), "gpu": unreachable_backend})
 
@@ -302,50 +302,50 @@ def test_registry_gpu_model_returns_503_when_no_real_server_running() -> None:
         router.chat(
             ChatCompletionRequest(
                 model="qwen2.5-7b-instruct-q4km",
-                messages=[ChatMessage(role="user", content="salut")],
+                messages=[ChatMessage(role="user", content="hi")],
             )
         )
     assert exc_info.value.status_code == 503
     assert exc_info.value.code == "backend_unavailable"
 
 
-# --- Zéro couplage croisé avec jbr_inference/backends/npu/ -------------------------------------
+# --- Zero cross-coupling with jbr_inference/backends/npu/ --------------------------------------
 
 
 def test_backends_gpu_never_imports_npu() -> None:
-    """Vérifie statiquement qu'aucun module sous
-    `jbr_inference/backends/gpu/` n'importe quoi que ce soit sous `jbr_inference/backends/npu/`."""
+    """Statically checks that no module under `jbr_inference/backends/gpu/` imports anything under
+    `jbr_inference/backends/npu/`."""
     py_files = sorted(GPU_MODULE_DIR.glob("*.py"))
-    assert py_files, "jbr_inference/backends/gpu/ doit contenir des modules Python"
+    assert py_files, "jbr_inference/backends/gpu/ must contain Python modules"
     for path in py_files:
         tree = ast.parse(path.read_text(), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     assert "npu" not in alias.name.split("."), (
-                        f"{path}: import interdit de {alias.name!r}"
+                        f"{path}: forbidden import of {alias.name!r}"
                     )
             elif isinstance(node, ast.ImportFrom) and node.module:
                 assert "npu" not in node.module.split("."), (
-                    f"{path}: import interdit depuis {node.module!r}"
+                    f"{path}: forbidden import from {node.module!r}"
                 )
 
 
-# --- @pytest.mark.gpu : vrai serveur, requis local uniquement -------------------
+# --- @pytest.mark.gpu: real server, required locally only -----------------------
 
 
 @pytest.mark.gpu
 def test_real_llama_cpp_server_chat_completion() -> None:
-    """Exerce le VRAI llama.cpp-server (cf. jbr_inference/backends/gpu/README.md étapes 1-3
-    pour le lancer avant ce test). Skippé en CI (-m "not gpu")."""
+    """Exercises the REAL llama.cpp-server (see jbr_inference/backends/gpu/README.md steps 1-3
+    to start it before this test). Skipped in CI (-m "not gpu")."""
     config = GpuBackendConfig.from_env()
     backend = LlamaCppGpuBackend(config)
     assert backend.health() is True, (
-        "serveur GPU indisponible — suivre jbr_inference/backends/gpu/README.md"
-        " avant `pytest -m gpu`"
+        "GPU server unavailable: follow jbr_inference/backends/gpu/README.md before `pytest -m gpu`"
     )
     message = backend.generate(
         model=config.model_id,
+        # recorded French prompt (sent to a real model, reused in a committed proof)
         messages=[{"role": "user", "content": "Réponds uniquement par le mot: OK"}],
     )
     assert message["role"] == "assistant"
