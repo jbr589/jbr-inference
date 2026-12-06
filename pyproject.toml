@@ -1,6 +1,6 @@
 [project]
 name = "jbr-inference"
-version = "0.1.2"
+version = "0.1.3"
 description = "Local inference service: one OpenAI-compatible API in front of GPU (llama.cpp) and NPU (OpenVINO) backends."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -40,6 +40,14 @@ dependencies = [
 # jbr_inference/backends/gpu/adapter.py only depends on httpx (a base dependency) because it
 # PROXIES over HTTP to that server. It never imports `llama_cpp` directly, so
 # `jbr_inference/serving/app.py` can wire it without coupling the base venv to CUDA.
+# Known advisory: `diskcache` 5.6.3 (CVE-2025-69872 / GHSA-w8v5-vhqr-4h9v, pickle deserialisation,
+# no fixed release exists). It is a HARD dependency of `llama-cpp-python` (`diskcache>=5.6.1`,
+# imported by `llama_cpp/llama_cache.py`, so it cannot be removed without breaking `import
+# llama_cpp`). The vulnerable code path is the on-disk prompt cache, which `llama_cpp.server`
+# only builds when started with `--cache` and `--cache_type disk` (both off by default);
+# `jbr_inference/backends/gpu/server.py` never passes them, so the cache is never enabled here.
+# Accepted risk, to be reassessed on 2027-03-06 (a fixed `diskcache`, or a `llama-cpp-python`
+# release that no longer depends on it).
 gpu = ["llama-cpp-python[server]==0.3.34"]
 # NPU backend dependencies. Two distinct uses within this single extra (WSL only: the native
 # Windows venv that actually serves the NPU is NOT managed by uv, see
@@ -53,21 +61,18 @@ gpu = ["llama-cpp-python[server]==0.3.34"]
 # jbr_inference/backends/npu/adapter.py and config.py only depend on httpx (a base
 # dependency): wiring the npu backend in serving/app.py never couples the base venv.
 npu = [
-    "optimum-intel[openvino]>=1.24",
-    "nncf>=2.15",
-    # Pinned <5: `transformers==5.0.0` breaks the slow->fast tokenizer conversion of the
+    "optimum-intel[openvino]>=2.3",
+    "nncf>=3.3",  # floor required by optimum-intel 2.3.0
+    # `transformers>=5.10` is a security floor: it is the first release that covers every
+    # advisory published against the 4.x and early 5.x releases, and it also stays clear of the
+    # `transformers==5.0.0` regression that broke the slow->fast tokenizer conversion of the
     # CamemBERT SentencePiece Unigram tokenizer (`TypeError: argument 'vocab': 'str' object
-    # cannot be converted to 'PyTuple'`), an upstream regression rather than a usage error.
-    # Fixed in 5.5.0 (verified empirically: export + quantization + compile + inference
-    # identical to 4.57.6), BUT `optimum-intel` (latest published release, 2.0.0 at the time
-    # of writing) declares a HARD `transformers<5.1` constraint in its own metadata:
-    # `uv sync --extra npu` refuses to resolve `transformers>=5.5,<6` with
-    # `optimum-intel>=1.24` (unsatisfiable conflict), even though a plain `pip install`
-    # allows it with a warning. This is a real upstream gap, not a choice of this repository.
-    # The two CVEs (CVE-2026-4372, CVE-2026-5241) reported by the `trivy` gate for this
-    # version are therefore documented in `.trivyignore` rather than followed by an
-    # unresolvable pin. To be reassessed as soon as a release of `optimum-intel` raises this cap.
-    "transformers>=4.46,<5",
+    # cannot be converted to 'PyTuple'`; fixed in 5.5.0, export + quantization + compile +
+    # inference verified identical to 4.57.6). The real upper bound comes from
+    # `optimum-intel` itself (2.3.0 declares `transformers<5.16`), so no cap is repeated
+    # here: the old `<5` pin existed only because `optimum-intel` 2.0.0 capped
+    # `transformers<5.1`, and it no longer has a purpose.
+    "transformers>=5.10,<6",
     "torch>=2.5",
     # Required to convert the CamemBERT SentencePiece tokenizer into a "fast" tokenizer (Rust
     # `tokenizers` backend, exportable as tokenizer.json). Without it,

@@ -70,8 +70,17 @@ One small run drives the common API against a real GPU model and a real NPU mode
 - The NPU backend needs static input shapes (a fixed sequence length chosen at export time).
 - The `usage` token counters returned by the real backends are zero: they are not wired yet.
 - The GPU throughput in the benchmark is an estimate (about 4 characters per token), not a tokenizer count.
+- The `gpu` extra pulls in `diskcache` 5.6.3 through `llama-cpp-python`; it has an advisory (CVE-2025-69872) and no
+  fixed release. The vulnerable on-disk prompt cache is only built when the llama.cpp server is started with both
+  `--cache` and `--cache_type disk`, which the GPU backend never does; to be reassessed on 2027-03-06.
 - Model weights are never shipped: they are fetched by the user, as described in the backend READMEs of the
   source tree.
+
+## Development history
+
+jbr-inference has been developed in a private repository since July 2026. This public repository is a mirror rebuilt
+by a release tool at each version, so its history starts at the first public release; earlier work is not visible
+here, and the changelog lists what changed from one release to the next.
 
 ## Language and contributions
 

@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-06
+
+### Added
+
+- A "Development history" section in the README, which explains why the history of this public repository starts at
+  the first public release.
+
+### Changed
+
+- The `npu` extra now allows `transformers` 5.x: the constraint is `transformers>=5.10,<6` (it was `>=4.46,<5`),
+  and `optimum-intel[openvino]` is now `>=2.3`. The OpenVINO and PyTorch versions are unchanged.
+- Version of the package and of the served application is now `0.1.3`.
+
+### Security
+
+- The `npu` extra now resolves `transformers` 5.15.1 (it resolved 4.57.6 under the previous upper bound), together
+  with `filelock` 4.3.3 and `setuptools` 84.2.1. A dependency audit of this extra reports no known vulnerability.
+- The `gpu` extra still resolves `diskcache` 5.6.3, a hard dependency of `llama-cpp-python`, which has an advisory
+  (CVE-2025-69872, pickle deserialisation) and no fixed release. The vulnerable code path is the on-disk prompt cache,
+  which the llama.cpp server only builds when started with both `--cache` and `--cache_type disk`; the GPU backend
+  never passes them, so the cache is never enabled. This is an accepted risk, to be reassessed on 2027-03-06. The
+  base installation is not affected.
+
 ## [0.1.2] - 2026-12-05
 
 ### Changed

@@ -62,20 +62,19 @@ UV_PROJECT_ENVIRONMENT=.venv-npu uv sync --extra npu --python 3.12
 
 ### `uv sync --extra npu` refuses to resolve `transformers`
 
-**Diagnosis.** A documented and accepted constraint conflict, not a usage
-error: `optimum-intel` (latest published release) declares
-`transformers<5.1` in its own metadata, whereas
-`transformers==5.0.0` breaks the conversion of the CamemBERT SentencePiece
-tokenizer (`TypeError: argument 'vocab': 'str' object cannot be converted to
-'PyTuple'`). `pyproject.toml` therefore pins `transformers>=4.46,<5` in
-the `[npu]` extra — see the detailed comment in `pyproject.toml` just
-above the `transformers` dependency.
+**Diagnosis.** `transformers` 5 floor and upstream cap, not a usage error. The
+`[npu]` extra requires `transformers>=5.10,<6`: the floor covers the published
+advisories and stays clear of the `transformers==5.0.0` regression that breaks
+the conversion of the CamemBERT SentencePiece tokenizer (`TypeError: argument
+'vocab': 'str' object cannot be converted to 'PyTuple'`, fixed in 5.5.0). The
+real upper bound comes from `optimum-intel` itself (2.3.0 declares
+`transformers<5.16`), so a resolution error usually means an older
+`optimum-intel` (or a stale lock) is in play.
 
-**Solution.** Do not try to force a `>=5` version without revalidating the whole
-chain (export + quantisation + compile + inference) — the README documents
-that `transformers==5.5.0` works identically to `4.57.6` but is still
-blocked by the hard constraint of `optimum-intel`. Reassess only when
-a release of `optimum-intel` raises this cap.
+**Solution.** Use the locked versions (`uv sync --locked --extra npu`). If you
+have to relax the lock, keep `optimum-intel[openvino]>=2.3` and re-run the whole
+chain (export + quantisation + compile + inference) before trusting the result:
+see the comment above the `transformers` dependency in `pyproject.toml`.
 
 ### `AutoTokenizer.from_pretrained` fails during `convert_model.py`
 

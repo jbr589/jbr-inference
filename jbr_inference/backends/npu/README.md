@@ -50,8 +50,10 @@ OpenVINO version fixes this bug and weights+activations quantisation is wanted
 
 **Known pitfall**: `transformers==5.0.0` breaks the slow->fast conversion of CamemBERT's
 SentencePiece Unigram tokenizer (`TypeError: argument 'vocab': 'str' object
-cannot be converted to 'PyTuple'`) — an upstream regression. `transformers>=4.46,<5` is pinned
-in `pyproject.toml` (`[npu]` extra). It also needs `sentencepiece` + `protobuf`
+cannot be converted to 'PyTuple'`) — an upstream regression, fixed in 5.5.0. `pyproject.toml`
+(`[npu]` extra) requires `transformers>=5.10,<6`: the floor covers the published advisories and
+stays clear of that regression, and the real upper bound comes from `optimum-intel` itself (2.3.0
+declares `transformers<5.16`). It also needs `sentencepiece` + `protobuf`
 (not listed as direct deps of `optimum-intel`, but required when extracting the
 SentencePiece vocabulary — without them, `AutoTokenizer.from_pretrained` fails).
 
